@@ -35,6 +35,7 @@ beforeEach(() => {
     shortBreakSeconds: SHORT_BREAK,
     longBreakSeconds: LONG_BREAK,
     pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
+    blockFocusSeconds: FOCUS_DURATION,
     pomodorosCompleted: 0,
     totalPomodorosToday: 0,
     activeTaskId: null,
@@ -274,6 +275,27 @@ describe("timerStore — side effects", () => {
 
     expect(incrementRealPomodoros).toHaveBeenCalledWith("task-1");
     expect(createSession).toHaveBeenCalled();
+  });
+
+  it("records the block's duration when focusSeconds changes mid-run", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({
+        mode: "focus",
+        activeTaskId: "task-1",
+        secondsLeft: FOCUS_DURATION,
+        status: "idle",
+      });
+      result.current.start();
+      result.current.setDurations({ focusSeconds: 50 * 60 });
+      useTimerStore.setState({ secondsLeft: 0 });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
+    );
   });
 
   it("user skip during focus does not count a pomodoro", async () => {

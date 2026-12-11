@@ -27,6 +27,7 @@ interface TimerState {
   shortBreakSeconds: number;
   longBreakSeconds: number;
   pomodorosUntilLongBreak: number;
+  blockFocusSeconds: number;
   pomodorosCompleted: number;
   totalPomodorosToday: number;
   activeTaskId: string | null;
@@ -50,6 +51,7 @@ const initialTimerFields = {
   shortBreakSeconds: SHORT_BREAK,
   longBreakSeconds: LONG_BREAK,
   pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
+  blockFocusSeconds: FOCUS_DURATION,
   pomodorosCompleted: 0,
   totalPomodorosToday: 0,
   activeTaskId: null as string | null,
@@ -136,7 +138,11 @@ export const useTimerStore = create<TimerState>()(
       ...initialTimerFields,
       start: () => {
         if (get().status !== "idle") return;
-        set({ status: "running", lastTickAt: Date.now() });
+        set({
+          status: "running",
+          lastTickAt: Date.now(),
+          blockFocusSeconds: get().focusSeconds,
+        });
         ensureInterval(get);
       },
       pause: () => {
@@ -159,7 +165,13 @@ export const useTimerStore = create<TimerState>()(
         }
       },
       skip: async (completed = false) => {
-        const { mode, pomodorosCompleted, activeTaskId, secondsLeft } = get();
+        const {
+          mode,
+          pomodorosCompleted,
+          activeTaskId,
+          secondsLeft,
+          blockFocusSeconds,
+        } = get();
 
         playBeep();
 
@@ -169,10 +181,10 @@ export const useTimerStore = create<TimerState>()(
             await incrementRealPomodoros(activeTaskId);
             await createSession({
               taskId: activeTaskId,
-              startedAt: Date.now() - (get().focusSeconds - secondsLeft) * 1000,
+              startedAt: Date.now() - (blockFocusSeconds - secondsLeft) * 1000,
               completedAt: Date.now(),
               type: "focus",
-              durationSeconds: get().focusSeconds - secondsLeft,
+              durationSeconds: blockFocusSeconds - secondsLeft,
             });
           }
 
@@ -259,6 +271,7 @@ export const useTimerStore = create<TimerState>()(
         shortBreakSeconds: state.shortBreakSeconds,
         longBreakSeconds: state.longBreakSeconds,
         pomodorosUntilLongBreak: state.pomodorosUntilLongBreak,
+        blockFocusSeconds: state.blockFocusSeconds,
         pomodorosCompleted: state.pomodorosCompleted,
         totalPomodorosToday: state.totalPomodorosToday,
         activeTaskId: state.activeTaskId,
