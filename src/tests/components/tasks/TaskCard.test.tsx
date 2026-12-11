@@ -72,7 +72,7 @@ describe("TaskCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not render Start button when task is completed", () => {
+  it("renders Start button when task is completed", () => {
     const completedTask = { ...mockTask, status: "completed" as const };
     render(
       <TaskCard
@@ -82,8 +82,8 @@ describe("TaskCard", () => {
       />,
     );
     expect(
-      screen.queryByRole("button", { name: /start timer/i }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: /start timer/i }),
+    ).toBeInTheDocument();
   });
 
   it("does not render Start button when task is active", () => {

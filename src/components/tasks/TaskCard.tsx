@@ -67,7 +67,7 @@ export function TaskCard({ task, onDelete, onToggleComplete }: TaskCardProps) {
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
-        {!isCompleted && !isActive && (
+        {!isActive && (
           <button
             onClick={handleStart}
             className="p-2 sm:p-2.5 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 transition-all shadow-[0_0_10px_rgba(255,45,120,0.1)] active:scale-90"

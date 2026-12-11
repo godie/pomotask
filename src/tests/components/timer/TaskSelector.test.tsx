@@ -154,4 +154,27 @@ describe("TaskSelector", () => {
 
     expect(screen.getByText("Tasks")).toBeInTheDocument();
   });
+
+  it("shows in_progress tasks and filters by search text", () => {
+    const tasks: Task[] = [
+      { ...mockTasks[0], id: "9", name: "Write report", status: "in_progress" },
+      { ...mockTasks[1], id: "10", name: "Fix bug", status: "pending" },
+    ];
+    render(
+      <TaskSelector
+        tasks={tasks}
+        activeTaskId={null}
+        setActiveTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onCreateTask={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText(/select a task/i)); // opens picker dialog
+    expect(screen.getByText("Write report")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/search tasks/i), {
+      target: { value: "fix" },
+    });
+    expect(screen.queryByText("Write report")).not.toBeInTheDocument();
+    expect(screen.getByText("Fix bug")).toBeInTheDocument();
+  });
 });

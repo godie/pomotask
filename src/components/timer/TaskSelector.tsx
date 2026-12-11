@@ -44,11 +44,20 @@ export function TaskSelector({
 
   const [isCompletedOpen, setIsCompletedOpen] = useState(true);
 
+  const [search, setSearch] = useState("");
   const activeTask = tasks?.find((t) => t.id === activeTaskId);
-  const pendingTasks =
-    tasks?.filter((t) => t.status === "pending" && t.id !== activeTaskId) || [];
+  const candidates =
+    tasks?.filter(
+      (t) =>
+        (t.status === "pending" || t.status === "in_progress") &&
+        t.id !== activeTaskId,
+    ) || [];
   const completedTasks = tasks?.filter((t) => t.status === "completed") || [];
-  const displayTasks = pendingTasks.slice(0, 10);
+  const displayTasks = search.trim()
+    ? candidates.filter((t) =>
+        t.name.toLowerCase().includes(search.trim().toLowerCase()),
+      )
+    : candidates;
 
   return (
     <>
@@ -121,6 +130,16 @@ export function TaskSelector({
             </DialogDescription>
           </DialogHeader>
 
+          <input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+            }}
+            placeholder="Search tasks..."
+            aria-label="Search tasks"
+            className="mb-3 w-full rounded-xl bg-surface_variant px-3 py-2 text-sm outline-none"
+          />
+
           <div className="flex-1 overflow-y-auto space-y-2 py-4 px-1">
             {displayTasks.length > 0 ? (
               displayTasks.map((task) => (
@@ -159,9 +178,11 @@ export function TaskSelector({
                   </button>
                 </div>
               ))
-            ) : tasks?.length === 0 ? (
+            ) : tasks?.length === 0 || search.trim() ? (
               <div className="text-center py-10 space-y-4">
-                <p className="text-on_surface_variant italic">No tasks yet</p>
+                <p className="text-on_surface_variant italic">
+                  {search.trim() ? "No tasks match your search" : "No tasks yet"}
+                </p>
                 <button
                   onClick={() => {
                     setPickerOpen(false);
