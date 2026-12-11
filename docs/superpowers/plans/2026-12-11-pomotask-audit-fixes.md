@@ -17,6 +17,8 @@
 - Naming/copy in English, matching the existing UI. Status values unchanged: `pending | in_progress | completed | divided`.
 - Commands (web repo): `pnpm test:run`, `pnpm typecheck`, `pnpm lint`, `pnpm build`. Husky pre-commit runs lint-staged + `vitest run --coverage` — expect commits to be slow, not failed.
 - After any Convex schema/function change run `pnpm codegen` (regenerates `convex/_generated/` from `convex/` modules) and include regenerated files if they are tracked in the working copy.
+- Grilling decisions (2026-12-11) are settled and override any conflicting snippet below: skip = end block without counting; settings local-only for now; settings UI behind a Dialog button (clean home); no Dexie fallback when Convex recording fails; free (taskless) focus sessions ARE recorded in both modes; ownerless tasks use claim-on-first-access; `in_progress` is set on Play (central in `start()`), never on select; a completed task.started again reopens to `in_progress`; picker search only (no picker UX redesign in this plan).
+- Execution: Batch 1 = Tasks 1–7 in git worktree branch `feat/audit-fixes`, one commit per task, then push branch and open ONE GitHub PR to `main` — no local merge. Task 8 (MCP) is a separate later batch in its own repo. `main` is pushed clean before the branch starts so the PR diff contains only the feature tasks.
 
 ---
 
@@ -242,8 +244,14 @@ setDurations: (d) => {
         : Math.min(12, Math.max(1, Math.round(d.pomodorosUntilLongBreak))),
   }));
   const s = get();
-  if (s.status === "idle" && s.mode === "focus") {
-    set({ secondsLeft: s.focusSeconds });
+  if (s.status === "idle") {
+    // shortcut: while running, new durations apply from the next block; never mid-pomodoro.
+    set({
+      secondsLeft:
+        s.mode === "focus" ? s.focusSeconds
+        : s.mode === "short_break" ? s.shortBreakSeconds
+        : s.longBreakSeconds,
+    });
   }
 },
 ```
@@ -267,15 +275,17 @@ reset: () => {
 
 Add the four fields to `partialize` (lines 200-208 alongside the existing fields).
 
-- [ ] **Step 4: Create the settings component**
+- [ ] **Step 4: Create the settings component (button + Dialog, home stays clean)**
 
-`src/components/timer/TimerSettings.tsx` (plain inputs, no new UI primitives — the app has no Input component):
+`src/components/timer/TimerSettings.tsx` (plain inputs, no new UI primitives — the app has no Input component; uses the existing `Dialog` wrapper from `@/components/ui/Dialog`, same API as the create-task dialog in `index.lazy.tsx`):
 
 ```tsx
 import { useState } from "react";
 import { useTimerStore } from "@/stores/timerStore";
+import { Dialog } from "@/components/ui/Dialog";
 
 export function TimerSettings() {
+  const [open, setOpen] = useState(false);
   const {
     focusSeconds,
     shortBreakSeconds,
@@ -309,32 +319,44 @@ export function TimerSettings() {
   );
 
   return (
-    <form
-      className="w-full max-w-md space-y-3 rounded-2xl border border-outline/10 bg-surface_container p-6"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setDurations({
-          focusSeconds: focus * 60,
-          shortBreakSeconds: shortBreak * 60,
-          longBreakSeconds: longBreak * 60,
-          pomodorosUntilLongBreak: cycle,
-        });
-      }}
-    >
-      <h3 className="text-xs font-label uppercase tracking-wider text-on_surface_variant">
-        Timer settings (minutes)
-      </h3>
-      {num("Focus", focus, setFocus, 180)}
-      {num("Short break", shortBreak, setShortBreak, 60)}
-      {num("Long break", longBreak, setLongBreak, 120)}
-      {num("Pomodoros until long break", cycle, setCycle, 12)}
+    <>
       <button
-        type="submit"
-        className="w-full rounded-xl bg-primary px-4 py-2 text-sm font-bold text-on_primary"
+        type="button"
+        onClick={() => setOpen(true)}
+        className="rounded-xl border border-outline/20 px-4 py-2 text-sm font-bold text-on_surface_variant"
       >
-        Save
+        Settings
       </button>
-    </form>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <form
+          className="w-full max-w-md space-y-3 rounded-2xl border border-outline/10 bg-surface_container p-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setDurations({
+              focusSeconds: focus * 60,
+              shortBreakSeconds: shortBreak * 60,
+              longBreakSeconds: longBreak * 60,
+              pomodorosUntilLongBreak: cycle,
+            });
+            setOpen(false);
+          }}
+        >
+          <h3 className="text-xs font-label uppercase tracking-wider text-on_surface_variant">
+            Timer settings (minutes)
+          </h3>
+          {num("Focus", focus, setFocus, 180)}
+          {num("Short break", shortBreak, setShortBreak, 60)}
+          {num("Long break", longBreak, setLongBreak, 120)}
+          {num("Pomodoros until long break", cycle, setCycle, 12)}
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-primary px-4 py-2 text-sm font-bold text-on_primary"
+          >
+            Save
+          </button>
+        </form>
+      </Dialog>
+    </>
   );
 }
 ```
@@ -442,6 +464,8 @@ if (!canAccessTask(task.ownerUserId as string | undefined, userId))
   throw new Error("Not authorized");
 ```
 
+Claim-on-first-access (grilling Q5): in `updatePomotaskTask`-style handlers that patch, when the loaded task has no `ownerUserId`, add `ownerUserId: userId as any` to the patch so the first authenticated user who modifies it becomes its owner (in `splitPomotaskTask`, also set it on the parent patch and on new subtasks via `ownerUserId: (task.ownerUserId ?? userId) as any`). Owned tasks stay strict. Shortcut comment: `// shortcut: ownerless tasks are claimed by first modifier; upgrade: backfill migration + drop !ownerUserId branch in canAccessTask.`
+
 `listAllPomotaskTasks` / `listPomotaskTasksByProject`: mirror `convex/projects.ts:7-9` — inside handler:
 
 ```ts
@@ -494,6 +518,7 @@ git commit -m "fix(convex): require authenticated owner on pomotask task functio
 - Modify: `src/stores/timerStore.ts:9-10,152-161` (call recorder instead of Dexie directly)
 - Modify: `src/routes/__root.tsx:10-13` (feed data source to recorder)
 - Modify: `src/hooks/useFocusStats.ts:11-31` (Convex sessions branch)
+- Modify: `src/types/index.ts:26` (`PomodoroSession.taskId: string | null` — free sessions)
 - Test: `src/tests/timerStore.test.ts` (re-mock), `src/tests/lib/pomodoroRecorder.test.ts`
 
 **Interfaces:**
@@ -501,8 +526,8 @@ git commit -m "fix(convex): require authenticated owner on pomotask task functio
 - Consumes: `canAccessTask`/`requireUserId` from Task 3; `skip(true)` counted path from Task 1; durations from Task 2 (session `durationSeconds` = `focusSeconds - secondsLeft` at completion — with natural finish `secondsLeft` is 0/1, so use the elapsed formula already in the store).
 - Produces:
   - `setPomodoroDataSource(source: "dexie" | "convex"): void` — called by `__root.tsx`.
-  - `recordCompletedPomodoro(taskId: string, data: { startedAt: number; durationSeconds: number }): Promise<void>`
-  - Convex: `api.tasks.completePomotaskPomodoro({ taskId, startedAt, durationSeconds })`, `api.tasks.listFocusSessions: { startedAt, completedAt?, type, durationSeconds, _id }[]`.
+  - `recordCompletedPomodoro(taskId: string | null, data: { startedAt: number; durationSeconds: number }): Promise<void>` — `null` = free focus session (core timer, no task): session recorded in both modes, no counter increment. If Convex recording fails in convex mode, warn and drop the session — never fall back to writing Dexie (grilling Q4/Q11).
+  - Convex: `api.tasks.completePomotaskPomodoro({ taskId?, startedAt, durationSeconds })`, `api.tasks.listFocusSessions: { taskId?, startedAt, completedAt?, type, durationSeconds, _id }[]`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -558,6 +583,31 @@ describe("pomodoroRecorder", () => {
     );
     expect(incrementRealPomodoros).not.toHaveBeenCalled();
   });
+
+  it("records a free session (no task) in dexie mode without incrementing", async () => {
+    setPomodoroDataSource("dexie");
+    await recordCompletedPomodoro(null, {
+      startedAt: 1000,
+      durationSeconds: 1500,
+    });
+    expect(incrementRealPomodoros).not.toHaveBeenCalled();
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: null, durationSeconds: 1500 }),
+    );
+  });
+
+  it("records a free session in convex mode without a taskId", async () => {
+    setPomodoroDataSource("convex");
+    await recordCompletedPomodoro(null, {
+      startedAt: 1000,
+      durationSeconds: 1500,
+    });
+    expect(convex.mutation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ taskId: undefined, durationSeconds: 1500 }),
+    );
+    expect(incrementRealPomodoros).not.toHaveBeenCalled();
+  });
 });
 ```
 
@@ -572,7 +622,7 @@ Expected: FAIL — cannot find module `@/lib/pomodoroRecorder`.
 
 ```ts
 sessions: defineTable({
-  taskId: v.id("tasks"),
+  taskId: v.optional(v.id("tasks")), // optional: free focus sessions have no task
   ownerUserId: v.optional(v.id("users")),
   startedAt: v.number(),
   completedAt: v.optional(v.number()),
@@ -587,24 +637,29 @@ sessions: defineTable({
 /** Record a completed focus pomodoro: bump realPomodoros and store the session atomically. */
 export const completePomotaskPomodoro = mutation({
   args: {
-    taskId: v.id("tasks"),
+    taskId: v.optional(v.id("tasks")), // absent = free focus session
     startedAt: v.number(),
     durationSeconds: v.number(),
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
-    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
-      throw new Error("Not authorized");
     const now = Date.now();
-    await ctx.db.patch(args.taskId, {
-      realPomodoros: (task.realPomodoros ?? 0) + 1,
-      updatedAt: now,
-    });
+    let ownerUserId = userId as any;
+    if (args.taskId !== undefined) {
+      const task = await ctx.db.get(args.taskId);
+      if (!task) throw new Error("Task not found");
+      if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+        throw new Error("Not authorized");
+      ownerUserId = (task.ownerUserId ?? userId) as any;
+      await ctx.db.patch(args.taskId, {
+        realPomodoros: (task.realPomodoros ?? 0) + 1,
+        ownerUserId,
+        updatedAt: now,
+      });
+    }
     return await ctx.db.insert("sessions", {
       taskId: args.taskId,
-      ownerUserId: (task.ownerUserId ?? userId) as any,
+      ownerUserId,
       startedAt: args.startedAt,
       completedAt: now,
       type: "focus",
@@ -653,25 +708,24 @@ export function setPomodoroDataSource(next: PomodoroDataSource): void {
 }
 
 export async function recordCompletedPomodoro(
-  taskId: string,
+  taskId: string | null,
   data: { startedAt: number; durationSeconds: number },
 ): Promise<void> {
   if (source === "convex" && isConvexConfigured) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await convex.mutation(api.tasks.completePomotaskPomodoro, {
-        taskId: taskId as any,
+        taskId: (taskId ?? undefined) as any,
         ...data,
       });
-      return;
     } catch (e) {
-      console.warn(
-        "Convex pomodoro recording failed, falling back to Dexie",
-        e,
-      );
+      // shortcut: a failed Convex record drops this session (warn only) instead
+      // of writing Dexie, where a cloud task does not exist; upgrade: retry queue.
+      console.warn("Convex pomodoro recording failed, session dropped", e);
     }
+    return;
   }
-  await incrementRealPomodoros(taskId);
+  if (taskId) await incrementRealPomodoros(taskId);
   await createSession({
     taskId,
     startedAt: data.startedAt,
@@ -684,14 +738,18 @@ export async function recordCompletedPomodoro(
 
 - [ ] **Step 5: Wire store + root**
 
-`timerStore.ts`: delete imports of `incrementRealPomodoros`/`createSession` (lines 9-10); import `recordCompletedPomodoro` from `@/lib/pomodoroRecorder`. In the counted focus branch (Task 1 code) replace the two awaits with:
+`timerStore.ts`: delete imports of `incrementRealPomodoros`/`createSession` (lines 9-10); import `recordCompletedPomodoro` from `@/lib/pomodoroRecorder`. In the counted focus branch (Task 1 code), drop the `activeTaskId` guard so free sessions record too — replace `if (completed && activeTaskId) { ...two awaits... }` with:
 
 ```ts
-await recordCompletedPomodoro(activeTaskId, {
-  startedAt: Date.now() - (get().focusSeconds - secondsLeft) * 1000,
-  durationSeconds: get().focusSeconds - secondsLeft,
-});
+if (completed) {
+  await recordCompletedPomodoro(activeTaskId, {
+    startedAt: Date.now() - (get().focusSeconds - secondsLeft) * 1000,
+    durationSeconds: get().focusSeconds - secondsLeft,
+  });
+}
 ```
+
+(`activeTaskId` is already `string | null` in the store.) Also change `PomodoroSession.taskId` in `src/types/index.ts` to `string | null`.
 
 `__root.tsx` `RootLayout`: add imports `useEffect`, `useDataSource` from `@/hooks/useDataSource`, `setPomodoroDataSource` from `@/lib/pomodoroRecorder`; inside the component:
 
@@ -748,7 +806,7 @@ export function useFocusStats() {
     if (source === "convex") {
       return (convexSessions ?? []).map((s) => ({
         id: s._id,
-        taskId: s.taskId,
+        taskId: s.taskId ?? null,
         startedAt: s.startedAt,
         completedAt: s.completedAt ?? 0,
         type: s.type,
@@ -794,14 +852,13 @@ git commit -m "fix(timer): record completed pomodoros in Convex when authenticat
 **Files:**
 
 - Modify: `src/lib/pomodoroRecorder.ts` (add `markTaskInProgress`)
-- Modify: `src/stores/timerStore.ts` (`setActiveTask` signature + fire-and-forget call)
-- Modify: `src/components/tasks/TaskCard.tsx:17-20`, `src/components/timer/TaskSelector.tsx:146-150`, `src/components/home/DashboardInlineTasks.tsx` (its `setActiveTask` call site — locate with grep, pass the task's status)
+- Modify: `src/stores/timerStore.ts` (`start()` calls `markTaskInProgress` fire-and-forget when a task is active; `setActiveTask` signature UNCHANGED — grilling Q6/Q13: marking happens on Play, never on select, and no call site changes)
 - Test: `src/tests/lib/pomodoroRecorder.test.ts` (append), `src/tests/timerStore.test.ts` (mock already includes it from Task 4)
 
 **Interfaces:**
 
 - Consumes: recorder data source from Task 4.
-- Produces: `markTaskInProgress(taskId: string, status?: string): Promise<void>` — no-op unless current status is `pending`; store action `setActiveTask(taskId: string | null, status?: TaskStatus)`.
+- Produces: `markTaskInProgress(taskId: string): Promise<void>` — reads the task's current status and transitions `pending | completed → in_progress` (completed reopens when starting another session, grilling Q12); `in_progress`/`divided` untouched. No status parameter — callers never pass one.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -818,15 +875,31 @@ describe("markTaskInProgress", () => {
       id: "task-1",
       status: "pending",
     } as never);
-    await markTaskInProgress("task-1", "pending");
+    await markTaskInProgress("task-1");
     expect(updateTask).toHaveBeenCalledWith("task-1", {
       status: "in_progress",
     });
   });
 
-  it("does nothing for a completed task", async () => {
+  it("reopens a completed task to in_progress", async () => {
     setPomodoroDataSource("dexie");
-    await markTaskInProgress("task-1", "completed");
+    vi.mocked(getTaskById).mockResolvedValue({
+      id: "task-1",
+      status: "completed",
+    } as never);
+    await markTaskInProgress("task-1");
+    expect(updateTask).toHaveBeenCalledWith("task-1", {
+      status: "in_progress",
+    });
+  });
+
+  it("leaves a divided task untouched", async () => {
+    setPomodoroDataSource("dexie");
+    vi.mocked(getTaskById).mockResolvedValue({
+      id: "task-1",
+      status: "divided",
+    } as never);
+    await markTaskInProgress("task-1");
     expect(updateTask).not.toHaveBeenCalled();
   });
 });
@@ -842,18 +915,14 @@ Expected: FAIL — `markTaskInProgress is not a function` (import error).
 Add to `src/lib/pomodoroRecorder.ts` (imports: `getTaskById, updateTask` from `@/db/tasks`):
 
 ```ts
-export async function markTaskInProgress(
-  taskId: string,
-  status?: string,
-): Promise<void> {
-  if (status !== undefined && status !== "pending") return;
+export async function markTaskInProgress(taskId: string): Promise<void> {
   try {
     if (source === "convex" && isConvexConfigured) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const task = await convex.query(api.tasks.getPomotaskTask, {
         taskId: taskId as any,
       });
-      if (task?.status !== "pending") return;
+      if (task?.status !== "pending" && task?.status !== "completed") return;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await convex.mutation(api.tasks.updatePomotaskTask, {
         taskId: taskId as any,
@@ -862,7 +931,7 @@ export async function markTaskInProgress(
       return;
     }
     const task = await getTaskById(taskId);
-    if (task?.status === "pending") {
+    if (task?.status === "pending" || task?.status === "completed") {
       await updateTask(taskId, { status: "in_progress" });
     }
   } catch (e) {
@@ -871,21 +940,21 @@ export async function markTaskInProgress(
 }
 ```
 
-- [ ] **Step 4: Wire the store and call sites**
+- [ ] **Step 4: Wire `start()` (no call-site changes)**
 
-`timerStore.ts`: import `markTaskInProgress`; interface `setActiveTask: (taskId: string | null, status?: TaskStatus) => void;` (import `TaskStatus` type from `@/types`); implementation:
+`timerStore.ts`: import `markTaskInProgress` from the recorder. In `start()` (currently `if (get().status !== "idle") return; set({ status: "running", lastTickAt: Date.now() }); ensureInterval(get);`), add the mark call between `set` and `ensureInterval`:
 
 ```ts
-setActiveTask: (taskId, status) => {
-  set({ activeTaskId: taskId });
-  if (taskId) void markTaskInProgress(taskId, status);
+start: () => {
+  if (get().status !== "idle") return;
+  set({ status: "running", lastTickAt: Date.now() });
+  const { activeTaskId } = get();
+  if (activeTaskId) void markTaskInProgress(activeTaskId);
+  ensureInterval(get);
 },
 ```
 
-Call sites pass the known status:
-
-- `TaskCard.tsx:18`: `setActiveTask(task.id, task.status);`
-- `TaskSelector.tsx:148`: `setActiveTask(task.id, task.status);`
+`setActiveTask` is NOT touched — selecting a task never changes its status; only pressing Play (which every entry point funnels through `start()`) does. `resume()` does not mark (task is already in progress).
 
 - [ ] **Step 5: Run tests and verify pass**
 
@@ -895,7 +964,7 @@ Expected: PASS / clean.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/lib/pomodoroRecorder.ts src/stores/timerStore.ts src/components/tasks/TaskCard.tsx src/components/timer/TaskSelector.tsx src/tests/lib/pomodoroRecorder.test.ts src/tests/timerStore.test.ts
+git add src/lib/pomodoroRecorder.ts src/stores/timerStore.ts src/tests/lib/pomodoroRecorder.test.ts src/tests/timerStore.test.ts
 git commit -m "feat(tasks): mark task in_progress when its pomodoro starts"
 ```
 
@@ -911,7 +980,7 @@ git commit -m "feat(tasks): mark task in_progress when its pomodoro starts"
 
 **Interfaces:**
 
-- Consumes: `setActiveTask(taskId, status)` from Task 5. No store changes.
+- Consumes: `in_progress` tasks exist and are startable from Task 5 (`start()` marks them). No store changes.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -997,7 +1066,7 @@ Insert the search input inside `DialogContent`, right after `DialogHeader` (befo
 />
 ```
 
-The empty-state branch (`displayTasks.length === 0`) keep as is — with an active search it will show "No tasks yet", acceptable; optionally change text when `search` is non-empty to "No tasks match your search". One-line conditional is fine.
+In the empty-state branch, show `"No tasks match your search"` when `search.trim()` is non-empty, else `"No tasks yet"` (one-line conditional on the existing text node).
 
 - [ ] **Step 4: Completed tasks get a Play button**
 
@@ -1366,11 +1435,15 @@ git commit -m "feat(mcp): implement tools over Convex instead of stubs"
 
 - Finding #2 (skip counts) → Task 1. #3 (configurable) → Task 2. #7 (Convex owner checks) → Task 3. #1 + sessions/stats → Task 4. #6 (`in_progress`) → Task 5. #4 (search/picker) + #5 (completed play) → Task 6. #10 (`totalPomodorosToday`) → Task 7. #11 (reset during break) → folded into Task 2's `reset`. #8 (MCP) → Task 8.
 - Finding #9 was withdrawn by the user (backend-for-agents is intentional) — no task deletes agent code; Task 8 builds on it instead.
-- Type consistency: `skip(completed?)` (Task 1) → used by Task 4 recorder path. `setDurations`/`Durations` (Task 2) → used by Task 4 session math (`focusSeconds`). `canAccessTask` (Task 3) → used by Task 4 mutation. `setPomodoroDataSource`/`recordCompletedPomodoro` (Task 4) → `markTaskInProgress` added in Task 5 next to them. `setActiveTask(taskId, status?)` (Task 5) → call sites updated in Tasks 5–6.
+- Type consistency: `skip(completed?)` (Task 1) → used by Task 4 recorder path. `setDurations`/`Durations` (Task 2) → used by Task 4 session math (`focusSeconds`). `canAccessTask` (Task 3) → used by Task 4 mutation. `setPomodoroDataSource`/`recordCompletedPomodoro(taskId: string | null, ...)` (Task 4) → `markTaskInProgress(taskId)` reads status in Task 5, invoked from `start()` only; `setActiveTask` signature never changes.
 
 ## Out of scope
 
 - No change to CLI behavior (agent workflow stays as-is; MCP now mirrors it).
 - No auth changes for agent endpoints (CLI/MCP access pattern unchanged).
-- No UI redesign, no new routes — settings live on the home screen under the timer controls.
+- No UI redesign, no new routes — settings live behind a Settings button/Dialog on the home screen (grilling Q9/Q15).
 - `supabase/migrations/` dead SQL removal: not in audit must-fix list; leave for a separate cleanup if desired.
+- Status-change history (tracking `pending → in_progress → completed` transitions with timestamps): future idea, explicitly NOT in this plan (grilling Q12/Q17).
+- Syncing timer settings per user in Convex: future, when the product is more mature; this plan is local-only (grilling Q3).
+- Picker UX redesign beyond adding search/filter (friendlier pick-task flow): future; only search lands here (grilling Q6/Q8).
+- MCP pomodoro-management tools (create estimated tasks, add pomodoros): future; Task 8 mirrors the CLI agent tools only (grilling Q14).
