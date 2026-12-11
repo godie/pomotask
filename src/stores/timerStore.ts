@@ -6,8 +6,7 @@ import {
   POMODOROS_UNTIL_LONG_BREAK,
   SHORT_BREAK,
 } from "@/lib/pomodoro";
-import { incrementRealPomodoros } from "@/db/tasks";
-import { createSession } from "@/db/sessions";
+import { recordCompletedPomodoro } from "@/lib/pomodoroRecorder";
 
 type TimerMode = "focus" | "short_break" | "long_break";
 export type TimerStatus = "idle" | "running" | "paused" | "break";
@@ -177,13 +176,9 @@ export const useTimerStore = create<TimerState>()(
 
         if (mode === "focus") {
           sendNotification("Focus Complete!", "Time for a break.");
-          if (completed && activeTaskId) {
-            await incrementRealPomodoros(activeTaskId);
-            await createSession({
-              taskId: activeTaskId,
+          if (completed) {
+            await recordCompletedPomodoro(activeTaskId, {
               startedAt: Date.now() - (blockFocusSeconds - secondsLeft) * 1000,
-              completedAt: Date.now(),
-              type: "focus",
               durationSeconds: blockFocusSeconds - secondsLeft,
             });
           }

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { Timer, Layers, ListTodo, Download } from "lucide-react";
 // import { TanStackRouterDevtools } from "@tanstack/router-devtools";
@@ -6,11 +7,17 @@ import { formatTime } from "@/lib/utils";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
 import { NotFound } from "@/components/ui/NotFound";
 import { AuthNav } from "@/components/auth/AuthNav";
+import { useDataSource } from "@/hooks/useDataSource";
+import { setPomodoroDataSource } from "@/lib/pomodoroRecorder";
 
 export function RootLayout() {
   const { status, secondsLeft, mode } = useTimerStore();
   const isRunning = status === "running";
   const { isInstallable, install } = usePWAInstall();
+  const dataSource = useDataSource();
+  useEffect(() => {
+    setPomodoroDataSource(dataSource);
+  }, [dataSource]);
 
   return (
     <div className="min-h-screen bg-background text-foreground font-body">

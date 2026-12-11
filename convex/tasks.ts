@@ -401,6 +401,56 @@ export const getPomotaskTask = query({
   },
 });
 
+/** Record a completed focus pomodoro: bump realPomodoros and store the session atomically. */
+export const completePomotaskPomodoro = mutation({
+  args: {
+    taskId: v.optional(v.id("tasks")), // absent = free focus session
+    startedAt: v.number(),
+    durationSeconds: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const now = Date.now();
+    let ownerUserId = userId as any;
+    if (args.taskId !== undefined) {
+      const task = await ctx.db.get(args.taskId);
+      if (!task) throw new Error("Task not found");
+      if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+        throw new Error("Not authorized");
+      ownerUserId = (task.ownerUserId ?? userId) as any;
+      await ctx.db.patch(args.taskId, {
+        realPomodoros: (task.realPomodoros ?? 0) + 1,
+        ownerUserId,
+        updatedAt: now,
+      });
+    }
+    return await ctx.db.insert("sessions", {
+      taskId: args.taskId,
+      ownerUserId,
+      startedAt: args.startedAt,
+      completedAt: now,
+      type: "focus",
+      durationSeconds: args.durationSeconds,
+    });
+  },
+});
+
+/** Focus sessions for the authenticated user (stats), newest first. */
+export const listFocusSessions = query({
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const docs = await ctx.db
+      .query("sessions")
+      .filter((q) => q.eq(q.field("type"), "focus"))
+      .order("desc")
+      .take(500);
+    return docs.filter(
+      (d) => String(d.ownerUserId) === String(identity.subject),
+    );
+  },
+});
+
 // ─── Migration mutations ───
 
 /**

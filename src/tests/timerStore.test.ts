@@ -10,15 +10,12 @@ import {
   LONG_BREAK,
   POMODOROS_UNTIL_LONG_BREAK,
 } from "@/lib/pomodoro";
-import { incrementRealPomodoros } from "@/db/tasks";
-import { createSession } from "@/db/sessions";
+import { recordCompletedPomodoro } from "@/lib/pomodoroRecorder";
 
-vi.mock("@/db/tasks", () => ({
-  incrementRealPomodoros: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/db/sessions", () => ({
-  createSession: vi.fn().mockResolvedValue({}),
+vi.mock("@/lib/pomodoroRecorder", () => ({
+  recordCompletedPomodoro: vi.fn().mockResolvedValue(undefined),
+  setPomodoroDataSource: vi.fn(),
+  markTaskInProgress: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Reset Zustand store between tests
@@ -261,7 +258,7 @@ describe("timerStore — refresh recovery", () => {
 });
 
 describe("timerStore — side effects", () => {
-  it("calls incrementRealPomodoros and createSession when focus completes", async () => {
+  it("calls recordCompletedPomodoro when focus completes", async () => {
     const { result } = renderHook(() => useTimerStore());
     await act(async () => {
       useTimerStore.setState({
@@ -273,8 +270,10 @@ describe("timerStore — side effects", () => {
       await result.current.skip(true);
     });
 
-    expect(incrementRealPomodoros).toHaveBeenCalledWith("task-1");
-    expect(createSession).toHaveBeenCalled();
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
+    );
   });
 
   it("records the block's duration when focusSeconds changes mid-run", async () => {
@@ -293,7 +292,8 @@ describe("timerStore — side effects", () => {
     await act(async () => {
       await result.current.skip(true);
     });
-    expect(createSession).toHaveBeenCalledWith(
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "task-1",
       expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
     );
   });
@@ -307,8 +307,7 @@ describe("timerStore — side effects", () => {
     await act(async () => {
       await result.current.skip();
     });
-    expect(incrementRealPomodoros).not.toHaveBeenCalled();
-    expect(createSession).not.toHaveBeenCalled();
+    expect(recordCompletedPomodoro).not.toHaveBeenCalled();
     expect(result.current.mode).toBe("short_break");
     expect(result.current.pomodorosCompleted).toBe(0);
   });

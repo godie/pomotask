@@ -58,6 +58,15 @@ export default defineSchema({
     updatedAt: v.optional(v.number()),
   }).index("by_status_type", ["status", "type"]),
 
+  sessions: defineTable({
+    taskId: v.optional(v.id("tasks")), // optional: free focus sessions have no task
+    ownerUserId: v.optional(v.id("users")),
+    startedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    type: v.union(v.literal("focus"), v.literal("short_break"), v.literal("long_break")),
+    durationSeconds: v.number(),
+  }).index("by_task", ["taskId"]),
+
   taskLogs: defineTable({
     taskId: v.id("tasks"),
     agentId: v.id("agents"),
