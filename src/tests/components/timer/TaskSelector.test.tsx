@@ -154,4 +154,45 @@ describe("TaskSelector", () => {
 
     expect(screen.getByText("Tasks")).toBeInTheDocument();
   });
+
+  it("shows in_progress tasks and filters by search text", () => {
+    const tasks: Task[] = [
+      { ...mockTasks[0], id: "9", name: "Write report", status: "in_progress" },
+      { ...mockTasks[1], id: "10", name: "Fix bug", status: "pending" },
+    ];
+    render(
+      <TaskSelector
+        tasks={tasks}
+        activeTaskId={null}
+        setActiveTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onCreateTask={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText(/select a task/i)); // opens picker dialog
+    expect(screen.getByText("Write report")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/search tasks/i), {
+      target: { value: "fix" },
+    });
+    expect(screen.queryByText("Write report")).not.toBeInTheDocument();
+    expect(screen.getByText("Fix bug")).toBeInTheDocument();
+  });
+
+  it("clears the search when the picker closes and reopens", () => {
+    render(
+      <TaskSelector
+        tasks={mockTasks}
+        activeTaskId={null}
+        setActiveTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onCreateTask={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText(/select a task/i));
+    const input = screen.getByPlaceholderText(/search tasks/i);
+    fireEvent.change(input, { target: { value: "task 1" } });
+    fireEvent.click(screen.getByText("Task 1")); // selects + closes
+    fireEvent.click(screen.getByText(/select a task/i));
+    expect(screen.getByPlaceholderText(/search tasks/i)).toHaveValue("");
+  });
 });

@@ -5,28 +5,43 @@ import {
   LONG_BREAK,
   POMODOROS_UNTIL_LONG_BREAK,
   SHORT_BREAK,
+  durationForMode,
 } from "@/lib/pomodoro";
-import { incrementRealPomodoros } from "@/db/tasks";
-import { createSession } from "@/db/sessions";
+import {
+  markTaskInProgress,
+  recordCompletedPomodoro,
+} from "@/lib/pomodoroRecorder";
 
 type TimerMode = "focus" | "short_break" | "long_break";
 export type TimerStatus = "idle" | "running" | "paused" | "break";
+
+export type Durations = {
+  focusSeconds: number;
+  shortBreakSeconds: number;
+  longBreakSeconds: number;
+  pomodorosUntilLongBreak: number;
+};
 
 interface TimerState {
   status: TimerStatus;
   mode: TimerMode;
   secondsLeft: number;
+  focusSeconds: number;
+  shortBreakSeconds: number;
+  longBreakSeconds: number;
+  pomodorosUntilLongBreak: number;
+  blockFocusSeconds: number;
   pomodorosCompleted: number;
-  totalPomodorosToday: number;
   activeTaskId: string | null;
   /** Timestamp (ms) of the last tick — used for recovery after page refresh */
   lastTickAt: number | null;
   start: () => void;
   pause: () => void;
   resume: () => void;
-  skip: () => Promise<void>;
+  skip: (completed?: boolean) => Promise<void>;
   reset: () => void;
   setActiveTask: (taskId: string | null) => void;
+  setDurations: (d: Partial<Durations>) => void;
   tick: () => void;
 }
 
@@ -34,8 +49,12 @@ const initialTimerFields = {
   status: "idle" as const,
   mode: "focus" as const,
   secondsLeft: FOCUS_DURATION,
+  focusSeconds: FOCUS_DURATION,
+  shortBreakSeconds: SHORT_BREAK,
+  longBreakSeconds: LONG_BREAK,
+  pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
+  blockFocusSeconds: FOCUS_DURATION,
   pomodorosCompleted: 0,
-  totalPomodorosToday: 0,
   activeTaskId: null as string | null,
   lastTickAt: null as number | null,
 };
@@ -72,7 +91,7 @@ export function recoverRunningTimerAfterHydration(
   if (secondsLeft <= 0) {
     useTimerStore.setState({ secondsLeft: 0, lastTickAt: null });
     setTimeout(() => {
-      void useTimerStore.getState().skip();
+      void useTimerStore.getState().skip(true);
     }, 0);
     return;
   }
@@ -120,7 +139,13 @@ export const useTimerStore = create<TimerState>()(
       ...initialTimerFields,
       start: () => {
         if (get().status !== "idle") return;
-        set({ status: "running", lastTickAt: Date.now() });
+        set({
+          status: "running",
+          lastTickAt: Date.now(),
+          blockFocusSeconds: get().focusSeconds,
+        });
+        const { activeTaskId } = get();
+        if (activeTaskId) void markTaskInProgress(activeTaskId);
         ensureInterval(get);
       },
       pause: () => {
@@ -137,38 +162,45 @@ export const useTimerStore = create<TimerState>()(
         if (status !== "running") return;
 
         if (secondsLeft <= 1) {
-          void get().skip();
+          void get().skip(true);
         } else {
           set({ secondsLeft: secondsLeft - 1, lastTickAt: Date.now() });
         }
       },
-      skip: async () => {
-        const { mode, pomodorosCompleted, activeTaskId, secondsLeft } = get();
+      skip: async (completed = false) => {
+        const {
+          mode,
+          pomodorosCompleted,
+          activeTaskId,
+          secondsLeft,
+          blockFocusSeconds,
+        } = get();
 
         playBeep();
 
         if (mode === "focus") {
           sendNotification("Focus Complete!", "Time for a break.");
-          if (activeTaskId) {
-            await incrementRealPomodoros(activeTaskId);
-            await createSession({
-              taskId: activeTaskId,
-              startedAt: Date.now() - (FOCUS_DURATION - secondsLeft) * 1000,
-              completedAt: Date.now(),
-              type: "focus",
-              durationSeconds: FOCUS_DURATION - secondsLeft,
+          if (completed) {
+            // Math.max guards legacy in-flight timers whose persisted
+            // blockFocusSeconds predates a longer block (secondsLeft can exceed it).
+            const elapsedSeconds = Math.max(0, blockFocusSeconds - secondsLeft);
+            await recordCompletedPomodoro(activeTaskId, {
+              startedAt: Date.now() - elapsedSeconds * 1000,
+              durationSeconds: elapsedSeconds,
             });
           }
 
-          const nextCompleted = pomodorosCompleted + 1;
+          const nextCompleted = completed ? pomodorosCompleted + 1 : pomodorosCompleted;
           const isLongBreak =
+            completed &&
             nextCompleted > 0 &&
-            nextCompleted % POMODOROS_UNTIL_LONG_BREAK === 0;
+            nextCompleted % get().pomodorosUntilLongBreak === 0;
           set({
             pomodorosCompleted: nextCompleted,
-            totalPomodorosToday: get().totalPomodorosToday + 1,
             mode: isLongBreak ? "long_break" : "short_break",
-            secondsLeft: isLongBreak ? LONG_BREAK : SHORT_BREAK,
+            secondsLeft: isLongBreak
+              ? get().longBreakSeconds
+              : get().shortBreakSeconds,
             status: "idle",
             lastTickAt: null,
           });
@@ -176,23 +208,46 @@ export const useTimerStore = create<TimerState>()(
           sendNotification("Break Over!", "Ready to focus again?");
           set({
             mode: "focus",
-            secondsLeft: FOCUS_DURATION,
+            secondsLeft: get().focusSeconds,
             status: "idle",
             lastTickAt: null,
           });
         }
       },
       reset: () => {
+        const s = get();
         set({
           status: "idle",
-          mode: "focus",
-          secondsLeft: FOCUS_DURATION,
+          secondsLeft: durationForMode(s.mode, s),
           lastTickAt: null,
         });
         clearTimerInterval();
       },
       setActiveTask: (taskId) => {
         set({ activeTaskId: taskId });
+      },
+      setDurations: (d) => {
+        const seconds = (v: number | undefined, min: number) =>
+          v === undefined ? undefined : Math.max(min, Math.round(v));
+        set((s) => ({
+          focusSeconds: seconds(d.focusSeconds, 60) ?? s.focusSeconds,
+          shortBreakSeconds:
+            seconds(d.shortBreakSeconds, 60) ?? s.shortBreakSeconds,
+          longBreakSeconds:
+            seconds(d.longBreakSeconds, 60) ?? s.longBreakSeconds,
+          pomodorosUntilLongBreak:
+            d.pomodorosUntilLongBreak === undefined
+              ? s.pomodorosUntilLongBreak
+              : Math.min(
+                  12,
+                  Math.max(1, Math.round(d.pomodorosUntilLongBreak)),
+                ),
+        }));
+        const s = get();
+        if (s.status === "idle") {
+          // shortcut: while running, new durations apply from the next block; never mid-pomodoro.
+          set({ secondsLeft: durationForMode(s.mode, s) });
+        }
       },
     }),
     {
@@ -201,8 +256,12 @@ export const useTimerStore = create<TimerState>()(
         status: state.status,
         mode: state.mode,
         secondsLeft: state.secondsLeft,
+        focusSeconds: state.focusSeconds,
+        shortBreakSeconds: state.shortBreakSeconds,
+        longBreakSeconds: state.longBreakSeconds,
+        pomodorosUntilLongBreak: state.pomodorosUntilLongBreak,
+        blockFocusSeconds: state.blockFocusSeconds,
         pomodorosCompleted: state.pomodorosCompleted,
-        totalPomodorosToday: state.totalPomodorosToday,
         activeTaskId: state.activeTaskId,
         lastTickAt: state.lastTickAt,
       }),

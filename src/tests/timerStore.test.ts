@@ -10,15 +10,15 @@ import {
   LONG_BREAK,
   POMODOROS_UNTIL_LONG_BREAK,
 } from "@/lib/pomodoro";
-import { incrementRealPomodoros } from "@/db/tasks";
-import { createSession } from "@/db/sessions";
+import {
+  markTaskInProgress,
+  recordCompletedPomodoro,
+} from "@/lib/pomodoroRecorder";
 
-vi.mock("@/db/tasks", () => ({
-  incrementRealPomodoros: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/db/sessions", () => ({
-  createSession: vi.fn().mockResolvedValue({}),
+vi.mock("@/lib/pomodoroRecorder", () => ({
+  recordCompletedPomodoro: vi.fn().mockResolvedValue(undefined),
+  setPomodoroDataSource: vi.fn(),
+  markTaskInProgress: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Reset Zustand store between tests
@@ -31,8 +31,12 @@ beforeEach(() => {
     status: "idle",
     mode: "focus",
     secondsLeft: FOCUS_DURATION,
+    focusSeconds: FOCUS_DURATION,
+    shortBreakSeconds: SHORT_BREAK,
+    longBreakSeconds: LONG_BREAK,
+    pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
+    blockFocusSeconds: FOCUS_DURATION,
     pomodorosCompleted: 0,
-    totalPomodorosToday: 0,
     activeTaskId: null,
     lastTickAt: null,
   });
@@ -160,10 +164,23 @@ describe("timerStore — break transitions", () => {
         status: "running",
         mode: "focus",
       });
-      await result.current.skip();
+      await result.current.skip(true);
     });
     expect(result.current.mode).toBe("long_break");
     expect(result.current.secondsLeft).toBe(LONG_BREAK);
+  });
+
+  it("uses configured durations after a completed focus", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      result.current.setDurations({ shortBreakSeconds: 60 });
+      useTimerStore.setState({ activeTaskId: null, status: "running" });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(result.current.mode).toBe("short_break");
+    expect(result.current.secondsLeft).toBe(60);
   });
 });
 
@@ -243,7 +260,21 @@ describe("timerStore — refresh recovery", () => {
 });
 
 describe("timerStore — side effects", () => {
-  it("calls incrementRealPomodoros and createSession when focus completes", async () => {
+  it("marks the active task in_progress on start, but not on resume", () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({ activeTaskId: "task-1", status: "idle" });
+      result.current.start();
+    });
+    expect(markTaskInProgress).toHaveBeenCalledWith("task-1");
+    act(() => {
+      result.current.pause();
+      result.current.resume();
+    });
+    expect(markTaskInProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls recordCompletedPomodoro when focus completes", async () => {
     const { result } = renderHook(() => useTimerStore());
     await act(async () => {
       useTimerStore.setState({
@@ -252,11 +283,49 @@ describe("timerStore — side effects", () => {
         secondsLeft: 0,
         status: "running",
       });
-      await result.current.skip();
+      await result.current.skip(true);
     });
 
-    expect(incrementRealPomodoros).toHaveBeenCalledWith("task-1");
-    expect(createSession).toHaveBeenCalled();
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
+    );
+  });
+
+  it("records the block's duration when focusSeconds changes mid-run", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({
+        mode: "focus",
+        activeTaskId: "task-1",
+        secondsLeft: FOCUS_DURATION,
+        status: "idle",
+      });
+      result.current.start();
+      result.current.setDurations({ focusSeconds: 50 * 60 });
+      useTimerStore.setState({ secondsLeft: 0 });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
+    );
+  });
+
+  it("user skip during focus does not count a pomodoro", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({ activeTaskId: "task-1", status: "running" });
+      result.current.start();
+    });
+    await act(async () => {
+      await result.current.skip();
+    });
+    expect(recordCompletedPomodoro).not.toHaveBeenCalled();
+    expect(result.current.mode).toBe("short_break");
+    expect(result.current.pomodorosCompleted).toBe(0);
   });
 
   it("requests notification permission when sending notification and permission is default", async () => {
@@ -309,5 +378,27 @@ describe("timerStore — side effects", () => {
 
     expect(requestPermissionMock).not.toHaveBeenCalled();
     global.Notification = originalNotification;
+  });
+});
+
+describe("timerStore — legacy block duration clamp", () => {
+  it("records duration 0 when secondsLeft exceeds blockFocusSeconds", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({
+        activeTaskId: "task-1",
+        status: "running",
+        mode: "focus",
+        secondsLeft: 2400,
+        blockFocusSeconds: 1500,
+      });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ durationSeconds: 0 }),
+    );
   });
 });

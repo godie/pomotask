@@ -65,7 +65,7 @@ export function TimerControls() {
       )}
 
       <button
-        onClick={skip}
+        onClick={() => void skip()}
         className={cn(
           buttonBase,
           "border-outline/30 text-outline hover:bg-surface_variant",
