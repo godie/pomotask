@@ -60,6 +60,34 @@ describe("pomodoroRecorder", () => {
     );
   });
 
+  it("drops the session without touching either store while source is unknown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setPomodoroDataSource("unknown");
+    await recordCompletedPomodoro("task-1", {
+      startedAt: 1000,
+      durationSeconds: 1500,
+    });
+    expect(warn).toHaveBeenCalled();
+    expect(incrementRealPomodoros).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+    expect(convex.mutation).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("drops the session (no Dexie fallback) when Convex recording fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setPomodoroDataSource("convex");
+    vi.mocked(convex.mutation).mockRejectedValueOnce(new Error("offline"));
+    await recordCompletedPomodoro("task-1", {
+      startedAt: 1000,
+      durationSeconds: 1500,
+    });
+    expect(warn).toHaveBeenCalled();
+    expect(incrementRealPomodoros).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("records a free session in convex mode without a taskId", async () => {
     setPomodoroDataSource("convex");
     await recordCompletedPomodoro(null, {

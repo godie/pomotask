@@ -7,17 +7,26 @@ import { formatTime } from "@/lib/utils";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
 import { NotFound } from "@/components/ui/NotFound";
 import { AuthNav } from "@/components/auth/AuthNav";
-import { useDataSource } from "@/hooks/useDataSource";
+import { useConvexAuth } from "convex/react";
+import { isConvexConfigured } from "@/lib/convex";
 import { setPomodoroDataSource } from "@/lib/pomodoroRecorder";
 
 export function RootLayout() {
   const { status, secondsLeft, mode } = useTimerStore();
   const isRunning = status === "running";
   const { isInstallable, install } = usePWAInstall();
-  const dataSource = useDataSource();
+  const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   useEffect(() => {
-    setPomodoroDataSource(dataSource);
-  }, [dataSource]);
+    // While auth is unresolved the source stays "unknown" so refresh-recovery
+    // drops instead of guessing Dexie (see pomodoroRecorder).
+    if (isAuthLoading) {
+      setPomodoroDataSource("unknown");
+    } else {
+      setPomodoroDataSource(
+        isAuthenticated && isConvexConfigured ? "convex" : "dexie",
+      );
+    }
+  }, [isAuthenticated, isAuthLoading]);
 
   return (
     <div className="min-h-screen bg-background text-foreground font-body">
