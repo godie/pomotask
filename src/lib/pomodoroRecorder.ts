@@ -1,8 +1,12 @@
-import { incrementRealPomodoros } from "@/db/tasks";
+import {
+  getTaskById,
+  incrementRealPomodoros,
+  updateTask,
+} from "@/db/tasks";
 import { createSession } from "@/db/sessions";
 import { convex, isConvexConfigured } from "@/lib/convex";
 import { api } from "../../convex/_generated/api";
-import type { Id } from "../../convex/_generated/dataModel";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 
 export type PomodoroDataSource = "dexie" | "convex" | "unknown";
 
@@ -51,4 +55,32 @@ export async function recordCompletedPomodoro(
     type: "focus",
     durationSeconds: data.durationSeconds,
   });
+}
+
+export async function markTaskInProgress(taskId: string): Promise<void> {
+  if (source === "unknown") {
+    // shortcut: unknown source no-ops (warn only) instead of guessing Dexie,
+    // which would miss cloud tasks; upgrade: retry once source resolves.
+    console.warn("Pomodoro data source unknown, task not marked", taskId);
+    return;
+  }
+  try {
+    if (source === "convex" && isConvexConfigured) {
+      const task = (await convex.query(api.tasks.getPomotaskTask, {
+        taskId: taskId as Id<"tasks">,
+      })) as Doc<"tasks"> | null;
+      if (task?.status !== "pending" && task?.status !== "completed") return;
+      await convex.mutation(api.tasks.updatePomotaskTask, {
+        taskId: taskId as Id<"tasks">,
+        status: "in_progress",
+      });
+      return;
+    }
+    const task = await getTaskById(taskId);
+    if (task?.status === "pending" || task?.status === "completed") {
+      await updateTask(taskId, { status: "in_progress" });
+    }
+  } catch (e) {
+    console.warn("markTaskInProgress failed", e);
+  }
 }

@@ -10,7 +10,10 @@ import {
   LONG_BREAK,
   POMODOROS_UNTIL_LONG_BREAK,
 } from "@/lib/pomodoro";
-import { recordCompletedPomodoro } from "@/lib/pomodoroRecorder";
+import {
+  markTaskInProgress,
+  recordCompletedPomodoro,
+} from "@/lib/pomodoroRecorder";
 
 vi.mock("@/lib/pomodoroRecorder", () => ({
   recordCompletedPomodoro: vi.fn().mockResolvedValue(undefined),
@@ -258,6 +261,20 @@ describe("timerStore — refresh recovery", () => {
 });
 
 describe("timerStore — side effects", () => {
+  it("marks the active task in_progress on start, but not on resume", () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({ activeTaskId: "task-1", status: "idle" });
+      result.current.start();
+    });
+    expect(markTaskInProgress).toHaveBeenCalledWith("task-1");
+    act(() => {
+      result.current.pause();
+      result.current.resume();
+    });
+    expect(markTaskInProgress).toHaveBeenCalledTimes(1);
+  });
+
   it("calls recordCompletedPomodoro when focus completes", async () => {
     const { result } = renderHook(() => useTimerStore());
     await act(async () => {

@@ -6,7 +6,10 @@ import {
   POMODOROS_UNTIL_LONG_BREAK,
   SHORT_BREAK,
 } from "@/lib/pomodoro";
-import { recordCompletedPomodoro } from "@/lib/pomodoroRecorder";
+import {
+  markTaskInProgress,
+  recordCompletedPomodoro,
+} from "@/lib/pomodoroRecorder";
 
 type TimerMode = "focus" | "short_break" | "long_break";
 export type TimerStatus = "idle" | "running" | "paused" | "break";
@@ -142,6 +145,8 @@ export const useTimerStore = create<TimerState>()(
           lastTickAt: Date.now(),
           blockFocusSeconds: get().focusSeconds,
         });
+        const { activeTaskId } = get();
+        if (activeTaskId) void markTaskInProgress(activeTaskId);
         ensureInterval(get);
       },
       pause: () => {
