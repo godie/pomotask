@@ -275,7 +275,8 @@ export const updatePomotaskTask = mutation({
     estimatedPomodoros: v.optional(v.number()),
     realPomodoros: v.optional(v.number()),
     status: v.optional(v.string()),
-    completedAt: v.optional(v.number()),
+    // null clears the field (reopening a completed task); omitted leaves it unchanged.
+    completedAt: v.optional(v.union(v.number(), v.null())),
   },
   handler: async (ctx, args) => {
     const task = await ctx.db.get(args.taskId);
@@ -292,7 +293,8 @@ export const updatePomotaskTask = mutation({
     if (args.estimatedPomodoros !== undefined) patch.estimatedPomodoros = args.estimatedPomodoros;
     if (args.realPomodoros !== undefined) patch.realPomodoros = args.realPomodoros;
     if (args.status !== undefined) patch.status = args.status;
-    if (args.completedAt !== undefined) patch.completedAt = args.completedAt;
+    if (args.completedAt !== undefined)
+      patch.completedAt = args.completedAt ?? undefined;
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.patch(args.taskId, patch);

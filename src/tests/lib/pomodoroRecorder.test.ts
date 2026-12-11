@@ -130,6 +130,7 @@ describe("markTaskInProgress", () => {
     await markTaskInProgress("task-1");
     expect(updateTask).toHaveBeenCalledWith("task-1", {
       status: "in_progress",
+      completedAt: undefined,
     });
   });
 

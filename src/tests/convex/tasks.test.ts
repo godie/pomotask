@@ -20,6 +20,7 @@ vi.mock("convex/values", () => ({
     string: () => ({ t: "string" }),
     optional: (val: any) => ({ t: "optional", inner: val }),
     number: () => ({ t: "number" }),
+    null: () => ({ t: "null" }),
     boolean: () => ({ t: "boolean" }),
     array: (val: any) => ({ t: "array", inner: val }),
     union: (...vals: any[]) => ({ t: "union", variants: vals }),
@@ -209,7 +210,12 @@ describe("Convex queries in tasks.ts", () => {
   });
 });
 
-import { canAccessTask, canAccessPomotaskTask } from "../../../convex/tasks";
+import {
+  canAccessTask,
+  canAccessPomotaskTask,
+  updatePomotaskTask,
+  completePomotaskPomodoro,
+} from "../../../convex/tasks";
 
 describe("canAccessTask", () => {
   it("allows the owner", () => {
@@ -248,5 +254,72 @@ describe("canAccessPomotaskTask", () => {
   });
   it("denies a null task", () => {
     expect(canAccessPomotaskTask(null, "user-1")).toBe(false);
+  });
+});
+
+describe("pomotask handler guards", () => {
+  type Handler = (ctx: unknown, args: Record<string, unknown>) => Promise<unknown>;
+  const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+
+  function mockCtx(task: unknown, userId: string | null = "user-1") {
+    return {
+      auth: {
+        getUserIdentity: vi.fn(async () =>
+          userId ? { subject: userId } : null,
+        ),
+      },
+      db: {
+        get: vi.fn(async () => task),
+        patch: vi.fn(async () => undefined),
+        insert: vi.fn(async () => "session-1"),
+      },
+    };
+  }
+
+  it("updatePomotaskTask rejects an agent task even when ownerless", async () => {
+    const ctx = mockCtx({ type: "coding", status: "pending" });
+    await expect(
+      handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "t1",
+        status: "in_progress",
+      }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+  });
+
+  it("updatePomotaskTask rejects unauthenticated callers", async () => {
+    const ctx = mockCtx({ type: "pomotask", status: "pending" }, null);
+    await expect(
+      handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "t1",
+        status: "in_progress",
+      }),
+    ).rejects.toThrow("Not authenticated");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+  });
+
+  it("updatePomotaskTask claims an ownerless pomotask for the caller", async () => {
+    const ctx = mockCtx({ type: "pomotask", status: "pending" });
+    await handlerOf(updatePomotaskTask)(ctx, {
+      taskId: "t1",
+      status: "in_progress",
+    });
+    expect(ctx.db.patch).toHaveBeenCalledWith(
+      "t1",
+      expect.objectContaining({ ownerUserId: "user-1", status: "in_progress" }),
+    );
+  });
+
+  it("completePomotaskPomodoro rejects an agent task without writes", async () => {
+    const ctx = mockCtx({ type: "coding", status: "pending", realPomodoros: 0 });
+    await expect(
+      handlerOf(completePomotaskPomodoro)(ctx, {
+        taskId: "t1",
+        startedAt: 0,
+        durationSeconds: 1500,
+      }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(ctx.db.insert).not.toHaveBeenCalled();
   });
 });

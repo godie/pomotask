@@ -45,6 +45,10 @@ export function TaskSelector({
   const [isCompletedOpen, setIsCompletedOpen] = useState(true);
 
   const [search, setSearch] = useState("");
+  const closePicker = () => {
+    setPickerOpen(false);
+    setSearch("");
+  };
   const activeTask = tasks?.find((t) => t.id === activeTaskId);
   const candidates =
     tasks?.filter(
@@ -109,14 +113,14 @@ export function TaskSelector({
         </div>
       ) : null}
 
-      <Dialog open={isPickerOpen} onOpenChange={setPickerOpen}>
+      <Dialog open={isPickerOpen} onOpenChange={(next) => { if (next) setPickerOpen(true); else closePicker(); }}>
         <DialogContent className="max-w-md max-h-[80vh] overflow-hidden flex flex-col">
           <DialogHeader>
             <div className="flex justify-between items-center">
               <DialogTitle>Tasks</DialogTitle>
               <button
                 onClick={() => {
-                  setPickerOpen(false);
+                  closePicker();
                   onCreateTask?.();
                 }}
                 className="text-xs text-secondary font-bold hover:text-secondary/80 transition-colors flex items-center gap-1"
@@ -165,7 +169,7 @@ export function TaskSelector({
                   <button
                     onClick={() => {
                       setActiveTask(task.id);
-                      setPickerOpen(false);
+                      closePicker();
                     }}
                     className="flex-1 text-left flex justify-between items-center"
                   >
@@ -185,7 +189,7 @@ export function TaskSelector({
                 </p>
                 <button
                   onClick={() => {
-                    setPickerOpen(false);
+                    closePicker();
                     onCreateTask?.();
                   }}
                   className="text-secondary font-bold hover:underline"

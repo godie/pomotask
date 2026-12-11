@@ -380,3 +380,25 @@ describe("timerStore — side effects", () => {
     global.Notification = originalNotification;
   });
 });
+
+describe("timerStore — legacy block duration clamp", () => {
+  it("records duration 0 when secondsLeft exceeds blockFocusSeconds", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({
+        activeTaskId: "task-1",
+        status: "running",
+        mode: "focus",
+        secondsLeft: 2400,
+        blockFocusSeconds: 1500,
+      });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ durationSeconds: 0 }),
+    );
+  });
+});

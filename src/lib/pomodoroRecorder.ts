@@ -90,12 +90,16 @@ export async function markTaskInProgress(taskId: string): Promise<void> {
       await convex.mutation(api.tasks.updatePomotaskTask, {
         taskId: taskId as Id<"tasks">,
         status: "in_progress",
+        ...(task.status === "completed" ? { completedAt: null } : {}),
       });
       return;
     }
     const task = await getTaskById(taskId);
     if (task?.status === "pending" || task?.status === "completed") {
-      await updateTask(taskId, { status: "in_progress" });
+      await updateTask(taskId, {
+        status: "in_progress",
+        ...(task.status === "completed" ? { completedAt: undefined } : {}),
+      });
     }
   } catch (e) {
     console.warn("markTaskInProgress failed", e);

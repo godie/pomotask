@@ -177,4 +177,22 @@ describe("TaskSelector", () => {
     expect(screen.queryByText("Write report")).not.toBeInTheDocument();
     expect(screen.getByText("Fix bug")).toBeInTheDocument();
   });
+
+  it("clears the search when the picker closes and reopens", () => {
+    render(
+      <TaskSelector
+        tasks={mockTasks}
+        activeTaskId={null}
+        setActiveTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onCreateTask={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText(/select a task/i));
+    const input = screen.getByPlaceholderText(/search tasks/i);
+    fireEvent.change(input, { target: { value: "task 1" } });
+    fireEvent.click(screen.getByText("Task 1")); // selects + closes
+    fireEvent.click(screen.getByText(/select a task/i));
+    expect(screen.getByPlaceholderText(/search tasks/i)).toHaveValue("");
+  });
 });

@@ -43,6 +43,10 @@ export function TimerSettings() {
       <button
         type="button"
         onClick={() => {
+          setFocus(focusSeconds / 60);
+          setShortBreak(shortBreakSeconds / 60);
+          setLongBreak(longBreakSeconds / 60);
+          setCycle(pomodorosUntilLongBreak);
           setOpen(true);
         }}
         className="rounded-xl border border-outline/20 px-4 py-2 text-sm font-bold text-on_surface_variant"

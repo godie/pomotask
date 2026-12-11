@@ -8,6 +8,7 @@ import { LazyTaskForm } from "@/components/tasks/LazyTaskForm";
 import { Dialog } from "@/components/ui/Dialog";
 import { formatTime, cn } from "@/lib/utils";
 import { TimerSettings } from "@/components/timer/TimerSettings";
+import { durationForMode } from "@/lib/pomodoro";
 import { useAllTasks, useCreateTask, useUpdateTask } from "@/hooks/useTasks";
 import { useState } from "react";
 
@@ -27,12 +28,11 @@ export function IndexPage() {
   const { mutateAsync: updateTask } = useUpdateTask();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
 
-  const totalDuration =
-    mode === "focus"
-      ? focusSeconds
-      : mode === "short_break"
-        ? shortBreakSeconds
-        : longBreakSeconds;
+  const totalDuration = durationForMode(mode, {
+    focusSeconds,
+    shortBreakSeconds,
+    longBreakSeconds,
+  });
   const progress = secondsLeft / totalDuration;
 
   const modeColors = {
