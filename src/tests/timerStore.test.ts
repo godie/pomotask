@@ -31,6 +31,10 @@ beforeEach(() => {
     status: "idle",
     mode: "focus",
     secondsLeft: FOCUS_DURATION,
+    focusSeconds: FOCUS_DURATION,
+    shortBreakSeconds: SHORT_BREAK,
+    longBreakSeconds: LONG_BREAK,
+    pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
     pomodorosCompleted: 0,
     totalPomodorosToday: 0,
     activeTaskId: null,
@@ -164,6 +168,19 @@ describe("timerStore — break transitions", () => {
     });
     expect(result.current.mode).toBe("long_break");
     expect(result.current.secondsLeft).toBe(LONG_BREAK);
+  });
+
+  it("uses configured durations after a completed focus", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      result.current.setDurations({ shortBreakSeconds: 60 });
+      useTimerStore.setState({ activeTaskId: null, status: "running" });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(result.current.mode).toBe("short_break");
+    expect(result.current.secondsLeft).toBe(60);
   });
 });
 

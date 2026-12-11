@@ -7,13 +7,21 @@ import { TaskSelector } from "@/components/timer/TaskSelector";
 import { LazyTaskForm } from "@/components/tasks/LazyTaskForm";
 import { Dialog } from "@/components/ui/Dialog";
 import { formatTime, cn } from "@/lib/utils";
-import { FOCUS_DURATION, SHORT_BREAK, LONG_BREAK } from "@/lib/pomodoro";
+import { TimerSettings } from "@/components/timer/TimerSettings";
 import { useAllTasks, useCreateTask, useUpdateTask } from "@/hooks/useTasks";
 import { useState } from "react";
 
 export function IndexPage() {
-  const { status, secondsLeft, mode, activeTaskId, setActiveTask } =
-    useTimerStore();
+  const {
+    status,
+    secondsLeft,
+    mode,
+    activeTaskId,
+    setActiveTask,
+    focusSeconds,
+    shortBreakSeconds,
+    longBreakSeconds,
+  } = useTimerStore();
   const { data: tasks } = useAllTasks();
   const { mutateAsync: createTask } = useCreateTask();
   const { mutateAsync: updateTask } = useUpdateTask();
@@ -21,10 +29,10 @@ export function IndexPage() {
 
   const totalDuration =
     mode === "focus"
-      ? FOCUS_DURATION
+      ? focusSeconds
       : mode === "short_break"
-        ? SHORT_BREAK
-        : LONG_BREAK;
+        ? shortBreakSeconds
+        : longBreakSeconds;
   const progress = secondsLeft / totalDuration;
 
   const modeColors = {
@@ -66,6 +74,7 @@ export function IndexPage() {
         <BreakTimerPanel mode={mode} />
       )}
       <TimerControls />
+      <TimerSettings />
 
       <TaskSelector
         tasks={tasks}
