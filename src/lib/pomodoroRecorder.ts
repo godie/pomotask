@@ -11,11 +11,13 @@ import type { Doc, Id } from "../../convex/_generated/dataModel";
 export type PomodoroDataSource = "dexie" | "convex" | "unknown";
 
 // shortcut: module-level source set by __root's auth effect; the timer store
-// runs outside React. "unknown" (initial / auth unresolved) drops records
-// rather than guessing Dexie — refresh-recovery may fire before __root mounts.
+// runs outside React. Initial source comes from configuration: unconfigured
+// (offline) builds start at "dexie" so pre-effect refresh-recovery records
+// locally as before, while configured builds start "unknown" and drop records
+// until auth resolves rather than guessing Dexie with a cloud taskId.
 // Upgrade: queue pending records until the source resolves, or pass source
 // explicitly if a second store/consumer appears.
-let source: PomodoroDataSource = "unknown";
+let source: PomodoroDataSource = isConvexConfigured ? "unknown" : "dexie";
 export function setPomodoroDataSource(next: PomodoroDataSource): void {
   source = next;
 }

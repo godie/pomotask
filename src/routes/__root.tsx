@@ -17,14 +17,15 @@ export function RootLayout() {
   const { isInstallable, install } = usePWAInstall();
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   useEffect(() => {
-    // While auth is unresolved the source stays "unknown" so refresh-recovery
+    // Configuration first: offline builds are "dexie" even while auth loads.
+    // When configured, auth-unresolved stays "unknown" so refresh-recovery
     // drops instead of guessing Dexie (see pomodoroRecorder).
-    if (isAuthLoading) {
+    if (!isConvexConfigured) {
+      setPomodoroDataSource("dexie");
+    } else if (isAuthLoading) {
       setPomodoroDataSource("unknown");
     } else {
-      setPomodoroDataSource(
-        isAuthenticated && isConvexConfigured ? "convex" : "dexie",
-      );
+      setPomodoroDataSource(isAuthenticated ? "convex" : "dexie");
     }
   }, [isAuthenticated, isAuthLoading]);
 

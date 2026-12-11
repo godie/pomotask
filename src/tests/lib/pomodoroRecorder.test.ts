@@ -192,3 +192,32 @@ describe("markTaskInProgress", () => {
     expect(updateTask).not.toHaveBeenCalled();
   });
 });
+
+// Must stay last in this file: it resets the module registry.
+describe("pomodoroRecorder — offline default", () => {
+  it("defaults to dexie before any setPomodoroDataSource call when convex is not configured", async () => {
+    vi.resetModules();
+    const mutation = vi.fn().mockResolvedValue("unused");
+    vi.doMock("@/lib/convex", () => ({
+      convex: { mutation, query: vi.fn() },
+      isConvexConfigured: false,
+    }));
+    try {
+      const fresh = await import("@/lib/pomodoroRecorder");
+      const tasksMock = await import("@/db/tasks");
+      const sessionsMock = await import("@/db/sessions");
+      await fresh.recordCompletedPomodoro("task-1", {
+        startedAt: 1000,
+        durationSeconds: 1500,
+      });
+      expect(tasksMock.incrementRealPomodoros).toHaveBeenCalledWith("task-1");
+      expect(sessionsMock.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: "task-1", durationSeconds: 1500 }),
+      );
+      expect(mutation).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("@/lib/convex");
+      vi.resetModules();
+    }
+  });
+});
