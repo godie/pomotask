@@ -209,7 +209,7 @@ describe("Convex queries in tasks.ts", () => {
   });
 });
 
-import { canAccessTask } from "../../../convex/tasks";
+import { canAccessTask, canAccessPomotaskTask } from "../../../convex/tasks";
 
 describe("canAccessTask", () => {
   it("allows the owner", () => {
@@ -220,5 +220,33 @@ describe("canAccessTask", () => {
   });
   it("allows legacy ownerless tasks for any authenticated user", () => {
     expect(canAccessTask(undefined, "user-1")).toBe(true);
+  });
+});
+
+describe("canAccessPomotaskTask", () => {
+  it("allows a pomotask owned by the caller", () => {
+    expect(
+      canAccessPomotaskTask({ type: "pomotask", ownerUserId: "user-1" }, "user-1"),
+    ).toBe(true);
+  });
+  it("allows a legacy ownerless pomotask for any authenticated user", () => {
+    expect(canAccessPomotaskTask({ type: "pomotask" }, "user-1")).toBe(true);
+  });
+  it("denies a pomotask owned by a different user", () => {
+    expect(
+      canAccessPomotaskTask({ type: "pomotask", ownerUserId: "user-1" }, "user-2"),
+    ).toBe(false);
+  });
+  it("denies a non-pomotask (agent) task even for its owner", () => {
+    expect(
+      canAccessPomotaskTask({ type: "coding", ownerUserId: "user-1" }, "user-1"),
+    ).toBe(false);
+  });
+  it("denies a task with an undefined type", () => {
+    expect(canAccessPomotaskTask({ ownerUserId: "user-1" }, "user-1")).toBe(false);
+    expect(canAccessPomotaskTask({}, "user-1")).toBe(false);
+  });
+  it("denies a null task", () => {
+    expect(canAccessPomotaskTask(null, "user-1")).toBe(false);
   });
 });

@@ -56,7 +56,9 @@ export default defineSchema({
     realPomodoros: v.optional(v.number()),
     completedAt: v.optional(v.number()),
     updatedAt: v.optional(v.number()),
-  }).index("by_status_type", ["status", "type"]),
+  })
+    .index("by_status_type", ["status", "type"])
+    .index("by_owner", ["ownerUserId"]),
 
   sessions: defineTable({
     taskId: v.optional(v.id("tasks")), // optional: free focus sessions have no task
@@ -65,7 +67,9 @@ export default defineSchema({
     completedAt: v.optional(v.number()),
     type: v.union(v.literal("focus"), v.literal("short_break"), v.literal("long_break")),
     durationSeconds: v.number(),
-  }).index("by_task", ["taskId"]),
+  })
+    .index("by_task", ["taskId"])
+    .index("by_owner", ["ownerUserId"]),
 
   taskLogs: defineTable({
     taskId: v.id("tasks"),

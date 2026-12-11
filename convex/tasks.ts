@@ -196,6 +196,29 @@ export function canAccessTask(
   return !ownerUserId || String(ownerUserId) === String(userId);
 }
 
+export function canAccessPomotaskTask(
+  task: { type?: string; ownerUserId?: string } | null,
+  userId: string,
+): boolean {
+  return (
+    !!task && task.type === "pomotask" && canAccessTask(task.ownerUserId, userId)
+  );
+}
+
+function dedupeNewestFirst<T extends { _id: string; _creationTime: number }>(
+  ...lists: T[][]
+): T[] {
+  const byId = new Map<string, T>();
+  for (const list of lists) {
+    for (const doc of list) {
+      if (!byId.has(doc._id)) byId.set(doc._id, doc);
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => b._creationTime - a._creationTime)
+    .slice(0, 200);
+}
+
 async function requireUserId(ctx: {
   auth: { getUserIdentity: () => Promise<{ subject: string } | null> };
 }): Promise<string> {
@@ -219,6 +242,11 @@ export const createPomotaskTask = mutation({
     const userId = await requireUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
+    if (
+      project.ownerUserId &&
+      String(project.ownerUserId) !== String(userId)
+    )
+      throw new Error("Not authorized");
 
     const now = Date.now();
     return await ctx.db.insert("tasks", {
@@ -254,7 +282,7 @@ export const updatePomotaskTask = mutation({
     if (!task) throw new Error("Task not found");
 
     const userId = await requireUserId(ctx);
-    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+    if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
     const patch: Record<string, unknown> = {};
@@ -282,7 +310,7 @@ export const deletePomotaskTask = mutation({
     if (!task) throw new Error("Task not found");
 
     const userId = await requireUserId(ctx);
-    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+    if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
     await ctx.db.delete(args.taskId);
@@ -300,7 +328,7 @@ export const splitPomotaskTask = mutation({
     if (!task) throw new Error("Task not found");
 
     const userId = await requireUserId(ctx);
-    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+    if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
     const total = task.estimatedPomodoros ?? 1;
@@ -345,14 +373,24 @@ export const listAllPomotaskTasks = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
-    const docs = await ctx.db
+    const owned = await ctx.db
       .query("tasks")
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
       .filter((q) => q.eq(q.field("type"), "pomotask"))
       .order("desc")
       .take(200);
-    return docs.filter((d) =>
-      canAccessTask(d.ownerUserId as string | undefined, identity.subject),
-    );
+    const legacy = await ctx.db
+      .query("tasks")
+      .filter((q) =>
+        q.and(
+          q.eq(q.field("type"), "pomotask"),
+          q.eq(q.field("ownerUserId"), undefined),
+        ),
+      )
+      .order("desc")
+      .take(200);
+    return dedupeNewestFirst(owned, legacy);
   },
 });
 
@@ -364,8 +402,10 @@ export const listPomotaskTasksByProject = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
     // Compare against the stored projectId field (string-comparable IDs)
-    const docs = await ctx.db
+    const owned = await ctx.db
       .query("tasks")
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
       .filter((q) =>
         q.and(
           q.eq(q.field("projectId"), args.projectId),
@@ -374,9 +414,18 @@ export const listPomotaskTasksByProject = query({
       )
       .order("desc")
       .take(200);
-    return docs.filter((d) =>
-      canAccessTask(d.ownerUserId as string | undefined, identity.subject),
-    );
+    const legacy = await ctx.db
+      .query("tasks")
+      .filter((q) =>
+        q.and(
+          q.eq(q.field("projectId"), args.projectId),
+          q.eq(q.field("type"), "pomotask"),
+          q.eq(q.field("ownerUserId"), undefined),
+        ),
+      )
+      .order("desc")
+      .take(200);
+    return dedupeNewestFirst(owned, legacy);
   },
 });
 
@@ -390,9 +439,8 @@ export const getPomotaskTask = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
     if (
-      task &&
-      !canAccessTask(
-        (task as { ownerUserId?: string }).ownerUserId,
+      !canAccessPomotaskTask(
+        task as unknown as { type?: string; ownerUserId?: string } | null,
         identity.subject,
       )
     )
@@ -415,7 +463,7 @@ export const completePomotaskPomodoro = mutation({
     if (args.taskId !== undefined) {
       const task = await ctx.db.get(args.taskId);
       if (!task) throw new Error("Task not found");
-      if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+      if (!canAccessPomotaskTask(task, userId))
         throw new Error("Not authorized");
       ownerUserId = (task.ownerUserId ?? userId) as any;
       await ctx.db.patch(args.taskId, {
@@ -442,12 +490,12 @@ export const listFocusSessions = query({
     if (!identity) return [];
     const docs = await ctx.db
       .query("sessions")
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
       .filter((q) => q.eq(q.field("type"), "focus"))
       .order("desc")
       .take(500);
-    return docs.filter(
-      (d) => String(d.ownerUserId) === String(identity.subject),
-    );
+    return docs;
   },
 });
 

@@ -36,7 +36,15 @@ export async function recordCompletedPomodoro(
     );
     return;
   }
-  if (source === "convex" && isConvexConfigured) {
+  if (source === "convex") {
+    if (!isConvexConfigured) {
+      console.warn(
+        "Pomodoro source is convex but Convex is not configured, session dropped",
+        taskId,
+        data,
+      );
+      return;
+    }
     try {
       await convex.mutation(api.tasks.completePomotaskPomodoro, {
         taskId: (taskId ?? undefined) as Id<"tasks"> | undefined,
@@ -66,8 +74,15 @@ export async function markTaskInProgress(taskId: string): Promise<void> {
     console.warn("Pomodoro data source unknown, task not marked", taskId);
     return;
   }
+  if (source === "convex" && !isConvexConfigured) {
+    console.warn(
+      "Pomodoro source is convex but Convex is not configured, task not marked",
+      taskId,
+    );
+    return;
+  }
   try {
-    if (source === "convex" && isConvexConfigured) {
+    if (source === "convex") {
       const task = (await convex.query(api.tasks.getPomotaskTask, {
         taskId: taskId as Id<"tasks">,
       })) as Doc<"tasks"> | null;

@@ -220,4 +220,37 @@ describe("pomodoroRecorder — offline default", () => {
       vi.resetModules();
     }
   });
+
+  it("warns and drops without touching Dexie when source is convex but Convex is not configured", async () => {
+    vi.resetModules();
+    const mutation = vi.fn().mockResolvedValue("unused");
+    const query = vi.fn().mockResolvedValue(null);
+    vi.doMock("@/lib/convex", () => ({
+      convex: { mutation, query },
+      isConvexConfigured: false,
+    }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const fresh = await import("@/lib/pomodoroRecorder");
+      const tasksMock = await import("@/db/tasks");
+      const sessionsMock = await import("@/db/sessions");
+      fresh.setPomodoroDataSource("convex");
+      await fresh.recordCompletedPomodoro("task-1", {
+        startedAt: 1000,
+        durationSeconds: 1500,
+      });
+      await fresh.markTaskInProgress("task-1");
+      expect(warn).toHaveBeenCalled();
+      expect(tasksMock.incrementRealPomodoros).not.toHaveBeenCalled();
+      expect(tasksMock.getTaskById).not.toHaveBeenCalled();
+      expect(tasksMock.updateTask).not.toHaveBeenCalled();
+      expect(sessionsMock.createSession).not.toHaveBeenCalled();
+      expect(mutation).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      vi.doUnmock("@/lib/convex");
+      vi.resetModules();
+    }
+  });
 });
