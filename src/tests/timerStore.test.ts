@@ -160,7 +160,7 @@ describe("timerStore — break transitions", () => {
         status: "running",
         mode: "focus",
       });
-      await result.current.skip();
+      await result.current.skip(true);
     });
     expect(result.current.mode).toBe("long_break");
     expect(result.current.secondsLeft).toBe(LONG_BREAK);
@@ -252,11 +252,26 @@ describe("timerStore — side effects", () => {
         secondsLeft: 0,
         status: "running",
       });
-      await result.current.skip();
+      await result.current.skip(true);
     });
 
     expect(incrementRealPomodoros).toHaveBeenCalledWith("task-1");
     expect(createSession).toHaveBeenCalled();
+  });
+
+  it("user skip during focus does not count a pomodoro", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({ activeTaskId: "task-1", status: "running" });
+      result.current.start();
+    });
+    await act(async () => {
+      await result.current.skip();
+    });
+    expect(incrementRealPomodoros).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+    expect(result.current.mode).toBe("short_break");
+    expect(result.current.pomodorosCompleted).toBe(0);
   });
 
   it("requests notification permission when sending notification and permission is default", async () => {

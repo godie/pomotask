@@ -24,7 +24,7 @@ interface TimerState {
   start: () => void;
   pause: () => void;
   resume: () => void;
-  skip: () => Promise<void>;
+  skip: (completed?: boolean) => Promise<void>;
   reset: () => void;
   setActiveTask: (taskId: string | null) => void;
   tick: () => void;
@@ -72,7 +72,7 @@ export function recoverRunningTimerAfterHydration(
   if (secondsLeft <= 0) {
     useTimerStore.setState({ secondsLeft: 0, lastTickAt: null });
     setTimeout(() => {
-      void useTimerStore.getState().skip();
+      void useTimerStore.getState().skip(true);
     }, 0);
     return;
   }
@@ -137,19 +137,19 @@ export const useTimerStore = create<TimerState>()(
         if (status !== "running") return;
 
         if (secondsLeft <= 1) {
-          void get().skip();
+          void get().skip(true);
         } else {
           set({ secondsLeft: secondsLeft - 1, lastTickAt: Date.now() });
         }
       },
-      skip: async () => {
+      skip: async (completed = false) => {
         const { mode, pomodorosCompleted, activeTaskId, secondsLeft } = get();
 
         playBeep();
 
         if (mode === "focus") {
           sendNotification("Focus Complete!", "Time for a break.");
-          if (activeTaskId) {
+          if (completed && activeTaskId) {
             await incrementRealPomodoros(activeTaskId);
             await createSession({
               taskId: activeTaskId,
@@ -160,13 +160,14 @@ export const useTimerStore = create<TimerState>()(
             });
           }
 
-          const nextCompleted = pomodorosCompleted + 1;
+          const nextCompleted = completed ? pomodorosCompleted + 1 : pomodorosCompleted;
           const isLongBreak =
+            completed &&
             nextCompleted > 0 &&
             nextCompleted % POMODOROS_UNTIL_LONG_BREAK === 0;
           set({
             pomodorosCompleted: nextCompleted,
-            totalPomodorosToday: get().totalPomodorosToday + 1,
+            totalPomodorosToday: completed ? get().totalPomodorosToday + 1 : get().totalPomodorosToday,
             mode: isLongBreak ? "long_break" : "short_break",
             secondsLeft: isLongBreak ? LONG_BREAK : SHORT_BREAK,
             status: "idle",
