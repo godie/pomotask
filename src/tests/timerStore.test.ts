@@ -37,7 +37,6 @@ beforeEach(() => {
     pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
     blockFocusSeconds: FOCUS_DURATION,
     pomodorosCompleted: 0,
-    totalPomodorosToday: 0,
     activeTaskId: null,
     lastTickAt: null,
   });

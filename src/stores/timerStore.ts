@@ -31,7 +31,6 @@ interface TimerState {
   pomodorosUntilLongBreak: number;
   blockFocusSeconds: number;
   pomodorosCompleted: number;
-  totalPomodorosToday: number;
   activeTaskId: string | null;
   /** Timestamp (ms) of the last tick — used for recovery after page refresh */
   lastTickAt: number | null;
@@ -55,7 +54,6 @@ const initialTimerFields = {
   pomodorosUntilLongBreak: POMODOROS_UNTIL_LONG_BREAK,
   blockFocusSeconds: FOCUS_DURATION,
   pomodorosCompleted: 0,
-  totalPomodorosToday: 0,
   activeTaskId: null as string | null,
   lastTickAt: null as number | null,
 };
@@ -195,7 +193,6 @@ export const useTimerStore = create<TimerState>()(
             nextCompleted % get().pomodorosUntilLongBreak === 0;
           set({
             pomodorosCompleted: nextCompleted,
-            totalPomodorosToday: completed ? get().totalPomodorosToday + 1 : get().totalPomodorosToday,
             mode: isLongBreak ? "long_break" : "short_break",
             secondsLeft: isLongBreak
               ? get().longBreakSeconds
@@ -273,7 +270,6 @@ export const useTimerStore = create<TimerState>()(
         pomodorosUntilLongBreak: state.pomodorosUntilLongBreak,
         blockFocusSeconds: state.blockFocusSeconds,
         pomodorosCompleted: state.pomodorosCompleted,
-        totalPomodorosToday: state.totalPomodorosToday,
         activeTaskId: state.activeTaskId,
         lastTickAt: state.lastTickAt,
       }),

@@ -13,7 +13,6 @@ describe("useTimer", () => {
     mode: "focus" as const,
     secondsLeft: 1500,
     pomodorosCompleted: 0,
-    totalPomodorosToday: 0,
     activeTaskId: null,
     start: vi.fn(),
     pause: vi.fn(),
