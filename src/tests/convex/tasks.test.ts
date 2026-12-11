@@ -4,6 +4,13 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("convex/server", () => ({
   query: vi.fn((config: any) => config),
   mutation: vi.fn((config: any) => config),
+  queryGeneric: vi.fn((config: any) => config),
+  mutationGeneric: vi.fn((config: any) => config),
+  actionGeneric: vi.fn((config: any) => config),
+  httpActionGeneric: vi.fn((config: any) => config),
+  internalQueryGeneric: vi.fn((config: any) => config),
+  internalMutationGeneric: vi.fn((config: any) => config),
+  internalActionGeneric: vi.fn((config: any) => config),
 }));
 
 // Mock v from convex/values
@@ -199,5 +206,19 @@ describe("Convex queries in tasks.ts", () => {
       const result = await handler(mockCtx, { taskId: "nonexistent" });
       expect(result).toBeNull();
     });
+  });
+});
+
+import { canAccessTask } from "../../../convex/tasks";
+
+describe("canAccessTask", () => {
+  it("allows the owner", () => {
+    expect(canAccessTask("user-1", "user-1")).toBe(true);
+  });
+  it("denies a different user", () => {
+    expect(canAccessTask("user-1", "user-2")).toBe(false);
+  });
+  it("allows legacy ownerless tasks for any authenticated user", () => {
+    expect(canAccessTask(undefined, "user-1")).toBe(true);
   });
 });

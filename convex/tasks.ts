@@ -187,6 +187,23 @@ export const getTask = query({
 
 // ─── Pomotask mutations & queries ───
 
+export function canAccessTask(
+  ownerUserId: string | undefined,
+  userId: string,
+): boolean {
+  // shortcut: ownerless legacy tasks stay accessible to any authenticated user
+  // until a backfill sets ownerUserId; upgrade: backfill + drop the !ownerUserId branch.
+  return !ownerUserId || String(ownerUserId) === String(userId);
+}
+
+async function requireUserId(ctx: {
+  auth: { getUserIdentity: () => Promise<{ subject: string } | null> };
+}): Promise<string> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Not authenticated");
+  return identity.subject;
+}
+
 /**
  * Create a Pomodoro-style task with estimated/real pomodoro counts.
  * Maps to the existing tasks table using optional pomotask fields.
@@ -199,13 +216,16 @@ export const createPomotaskTask = mutation({
     estimatedPomodoros: v.number(),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
 
     const now = Date.now();
     return await ctx.db.insert("tasks", {
       projectId: args.projectId,
-      ownerUserId: args.ownerUserId,
+      // shortcut: ownerUserId arg kept for caller compat, ignored; upgrade: remove arg once callers drop it.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ownerUserId: userId as any,
       title: args.title,
       type: "pomotask",
       status: "pending",
@@ -233,7 +253,13 @@ export const updatePomotaskTask = mutation({
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
+    const userId = await requireUserId(ctx);
+    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+      throw new Error("Not authorized");
+
     const patch: Record<string, unknown> = {};
+    // shortcut: ownerless tasks are claimed by first modifier; upgrade: backfill migration + drop !ownerUserId branch in canAccessTask.
+    if (!task.ownerUserId) patch.ownerUserId = userId;
     if (args.title !== undefined) patch.title = args.title;
     if (args.estimatedPomodoros !== undefined) patch.estimatedPomodoros = args.estimatedPomodoros;
     if (args.realPomodoros !== undefined) patch.realPomodoros = args.realPomodoros;
@@ -252,6 +278,13 @@ export const updatePomotaskTask = mutation({
 export const deletePomotaskTask = mutation({
   args: { taskId: v.id("tasks") },
   handler: async (ctx, args) => {
+    const task = await ctx.db.get(args.taskId);
+    if (!task) throw new Error("Task not found");
+
+    const userId = await requireUserId(ctx);
+    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+      throw new Error("Not authorized");
+
     await ctx.db.delete(args.taskId);
   },
 });
@@ -266,11 +299,20 @@ export const splitPomotaskTask = mutation({
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
+    const userId = await requireUserId(ctx);
+    if (!canAccessTask(task.ownerUserId as string | undefined, userId))
+      throw new Error("Not authorized");
+
     const total = task.estimatedPomodoros ?? 1;
     if (total <= 1) throw new Error("Only tasks with estimatedPomodoros > 1 can be split");
 
     // Mark parent as divided
-    await ctx.db.patch(args.taskId, { status: "divided" });
+    // shortcut: ownerless tasks are claimed by first modifier; upgrade: backfill migration + drop !ownerUserId branch in canAccessTask.
+    await ctx.db.patch(args.taskId, {
+      status: "divided",
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ownerUserId: (task.ownerUserId ?? userId) as any,
+    });
 
     // Create subtasks
     const now = Date.now();
@@ -278,7 +320,8 @@ export const splitPomotaskTask = mutation({
     for (let i = 0; i < total; i++) {
       const id = await ctx.db.insert("tasks", {
         projectId: task.projectId,
-        ownerUserId: args.ownerUserId ?? task.ownerUserId,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ownerUserId: (task.ownerUserId ?? userId) as any,
         title: `${task.title} (${i + 1}/${total})`,
         type: "pomotask",
         status: "pending",
@@ -300,11 +343,16 @@ export const splitPomotaskTask = mutation({
 /** List all pomotask tasks across all projects */
 export const listAllPomotaskTasks = query({
   handler: async (ctx) => {
-    return await ctx.db
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const docs = await ctx.db
       .query("tasks")
       .filter((q) => q.eq(q.field("type"), "pomotask"))
       .order("desc")
       .take(200);
+    return docs.filter((d) =>
+      canAccessTask(d.ownerUserId as string | undefined, identity.subject),
+    );
   },
 });
 
@@ -313,8 +361,10 @@ export const listPomotaskTasksByProject = query({
   args: { projectId: v.string() },
   handler: async (ctx, args) => {
     if (!args.projectId || args.projectId === "skip") return [];
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
     // Compare against the stored projectId field (string-comparable IDs)
-    return await ctx.db
+    const docs = await ctx.db
       .query("tasks")
       .filter((q) =>
         q.and(
@@ -324,6 +374,9 @@ export const listPomotaskTasksByProject = query({
       )
       .order("desc")
       .take(200);
+    return docs.filter((d) =>
+      canAccessTask(d.ownerUserId as string | undefined, identity.subject),
+    );
   },
 });
 
@@ -333,7 +386,18 @@ export const getPomotaskTask = query({
   handler: async (ctx, args) => {
     if (!args.taskId || args.taskId === "skip") return null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return await ctx.db.get(args.taskId as any);
+    const task = await ctx.db.get(args.taskId as any);
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+    if (
+      task &&
+      !canAccessTask(
+        (task as { ownerUserId?: string }).ownerUserId,
+        identity.subject,
+      )
+    )
+      return null;
+    return task;
   },
 });
 
