@@ -195,7 +195,7 @@ it("uses configured durations after a completed focus", async () => {
 New file `src/tests/components/timer/TimerSettings.test.tsx`:
 
 ```tsx
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { TimerSettings } from "@/components/timer/TimerSettings";
 import { useTimerStore } from "@/stores/timerStore";
@@ -203,6 +203,7 @@ import { useTimerStore } from "@/stores/timerStore";
 describe("TimerSettings", () => {
   it("writes minutes to the store as seconds", () => {
     render(<TimerSettings />);
+    fireEvent.click(screen.getByRole("button", { name: /settings/i })); // form lives in a Dialog
     fireEvent.change(screen.getByLabelText(/focus/i), {
       target: { value: "50" },
     });
