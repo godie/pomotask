@@ -5,10 +5,22 @@ import { TanStackRouterVite } from '@tanstack/router-vite-plugin'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { execSync } from 'child_process'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+const commitSha = (() => {
+  try {
+    return execSync('git rev-parse HEAD').toString().trim()
+  } catch {
+    return 'unknown'
+  }
+})()
+
 export default defineConfig({
+  define: {
+    __APP_COMMIT_SHA__: JSON.stringify(commitSha),
+  },
   plugins: [
     TanStackRouterVite(),
     react(),

@@ -7,6 +7,8 @@ import { formatTime } from "@/lib/utils";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
 import { NotFound } from "@/components/ui/NotFound";
 import { AuthNav } from "@/components/auth/AuthNav";
+import { PixcompBadge } from "@/components/ui/PixcompBadge";
+import { VersionIndicator } from "@/components/ui/VersionIndicator";
 import { useConvexAuth } from "convex/react";
 import { isConvexConfigured } from "@/lib/convex";
 import { setPomodoroDataSource } from "@/lib/pomodoroRecorder";
@@ -31,6 +33,8 @@ export function RootLayout() {
 
   return (
     <div className="min-h-screen bg-background text-foreground font-body">
+      <PixcompBadge />
+      <VersionIndicator />
       <nav className="border-b border-outline/20 p-4 flex justify-between items-center bg-surface sticky top-0 z-50">
         <div className="flex gap-6 items-center">
           <Link
