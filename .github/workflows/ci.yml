@@ -98,11 +98,22 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Backend deploy ONLY on push to main. Without this guard, PR builds
+      # deployed their convex/ code to the production deployment (same
+      # CONVEX_DEPLOY_KEY target), overwriting prod until merge.
       - name: Deploy Convex backend
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: npx convex deploy --cmd 'npx convex codegen && pnpm build'
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
+
+      - name: Build frontend only (PR preview, no backend deploy)
+        if: github.event_name == 'pull_request'
+        run: pnpm codegen && pnpm build
+        env:
           SITE_URL: ${{ vars.SITE_URL }}
           VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
 
