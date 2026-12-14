@@ -401,4 +401,20 @@ describe("timerStore — legacy block duration clamp", () => {
       expect.objectContaining({ durationSeconds: 0 }),
     );
   });
+
+  it("subtracts real elapsed time when the interval was throttled", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    act(() => {
+      useTimerStore.setState({
+        status: "running",
+        mode: "focus",
+        secondsLeft: 1500,
+        lastTickAt: Date.now() - 61_000,
+      });
+    });
+    act(() => {
+      result.current.tick();
+    });
+    expect(result.current.secondsLeft).toBe(1500 - 61);
+  });
 });

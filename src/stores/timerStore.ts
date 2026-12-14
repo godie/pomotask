@@ -158,13 +158,21 @@ export const useTimerStore = create<TimerState>()(
         ensureInterval(get);
       },
       tick: () => {
-        const { status, secondsLeft } = get();
+        const { status, secondsLeft, lastTickAt } = get();
         if (status !== "running") return;
 
-        if (secondsLeft <= 1) {
+        // Elapsed-time based: a throttled background interval must not stretch
+        // the block. lastTickAt is stamped on start/resume/every tick.
+        const now = Date.now();
+        const elapsed =
+          lastTickAt != null
+            ? Math.max(1, Math.floor((now - lastTickAt) / 1000))
+            : 1;
+        const next = secondsLeft - elapsed;
+        if (next <= 0) {
           void get().skip(true);
         } else {
-          set({ secondsLeft: secondsLeft - 1, lastTickAt: Date.now() });
+          set({ secondsLeft: next, lastTickAt: now });
         }
       },
       skip: async (completed = false) => {
