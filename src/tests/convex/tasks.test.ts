@@ -218,6 +218,7 @@ import {
   completePomotaskPomodoro,
   reportProgress,
   migrateUserTask,
+  listAllPomotaskTasks,
 } from "../../../convex/tasks";
 import { migrateUserProject } from "../../../convex/projects";
 import { resetStuckTasks } from "../../../convex/watchdog";
@@ -443,5 +444,56 @@ describe("migration dedupe by externalId", () => {
     });
     expect(result).toBe("existing-project");
     expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe("listAllPomotaskTasks handler", () => {
+  const handlerOf = (fn: unknown) =>
+    (fn as { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> }).handler;
+
+  function listCtx(owned: unknown[], legacy: unknown[], userId: string | null = "user-1") {
+    const chain = (docs: unknown[]) => ({
+      withIndex: vi.fn(() => ({
+        filter: vi.fn(() => ({
+          order: vi.fn(() => ({ take: vi.fn(async () => docs) })),
+        })),
+      })),
+      filter: vi.fn(() => ({
+        order: vi.fn(() => ({ take: vi.fn(async () => docs) })),
+      })),
+    });
+    return {
+      auth: {
+        getUserIdentity: vi.fn(async () => (userId ? { subject: userId } : null)),
+      },
+      db: {
+        query: vi.fn().mockReturnValueOnce(chain(owned)).mockReturnValueOnce(chain(legacy)),
+      },
+    };
+  }
+
+  it("merges owned and legacy, dedupes by id, newest first", async () => {
+    const owned = [
+      { _id: "a", _creationTime: 200, title: "owned-a" },
+      { _id: "b", _creationTime: 100, title: "owned-b" },
+    ];
+    const legacy = [
+      { _id: "c", _creationTime: 300, title: "legacy-c" },
+      { _id: "a", _creationTime: 999, title: "legacy-dupe-a" },
+    ];
+    const ctx = listCtx(owned, legacy);
+    const result = (await handlerOf(listAllPomotaskTasks)(ctx, {})) as Array<{
+      _id: string;
+      title: string;
+    }>;
+    expect(result.map((d) => d._id)).toEqual(["c", "a", "b"]);
+    expect(result.find((d) => d._id === "a")?.title).toBe("owned-a");
+  });
+
+  it("returns [] and never queries when unauthenticated", async () => {
+    const ctx = listCtx([], [], null);
+    const result = await handlerOf(listAllPomotaskTasks)(ctx, {});
+    expect(result).toEqual([]);
+    expect(ctx.db.query).not.toHaveBeenCalled();
   });
 });
