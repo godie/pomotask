@@ -187,7 +187,10 @@ export const useTimerStore = create<TimerState>()(
         playBeep();
 
         if (mode === "focus") {
-          sendNotification("Focus Complete!", "Time for a break.");
+          sendNotification(
+            completed ? "Focus Complete!" : "Pomodoro skipped",
+            completed ? "Time for a break." : "Stopped before completion.",
+          );
           if (completed) {
             // Math.max guards legacy in-flight timers whose persisted
             // blockFocusSeconds predates a longer block (secondsLeft can exceed it).
