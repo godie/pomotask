@@ -18,6 +18,10 @@ export const resetStuckTasks = internalMutation({
       // Excluir tareas que esperan clarificación
       if (task.waitingForClarification) continue;
 
+      // Sin agente dueño no hay nadie a quien atribuir el log (agentId es
+      // requerido): saltear en vez de tumbar todo el cron con un insert inválido.
+      if (!task.claimedBy) continue;
+
       // Verificar si la tarea está estancada basándose en startedAt
       if (task.startedAt && now - task.startedAt > STUCK_THRESHOLD_MS) {
         const newRetryCount = task.retryCount + 1;

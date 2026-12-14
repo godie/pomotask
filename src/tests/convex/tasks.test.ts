@@ -10,6 +10,7 @@ vi.mock("convex/server", () => ({
   httpActionGeneric: vi.fn((config: any) => config),
   internalQueryGeneric: vi.fn((config: any) => config),
   internalMutationGeneric: vi.fn((config: any) => config),
+  internalMutation: vi.fn((config: any) => config),
   internalActionGeneric: vi.fn((config: any) => config),
 }));
 
@@ -215,7 +216,9 @@ import {
   canAccessPomotaskTask,
   updatePomotaskTask,
   completePomotaskPomodoro,
+  reportProgress,
 } from "../../../convex/tasks";
+import { resetStuckTasks } from "../../../convex/watchdog";
 
 describe("canAccessTask", () => {
   it("allows the owner", () => {
@@ -319,6 +322,73 @@ describe("pomotask handler guards", () => {
         durationSeconds: 1500,
       }),
     ).rejects.toThrow("Not authorized");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe("agent progress + watchdog guard", () => {
+  const handlerOf = (fn: unknown) =>
+    (fn as { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> }).handler;
+
+  it("reportProgress refreshes startedAt for the claiming agent", async () => {
+    const ctx = {
+      db: {
+        get: vi.fn(async () => ({ claimedBy: "agent-1" })),
+        patch: vi.fn(async () => undefined),
+        insert: vi.fn(async () => "log-1"),
+      },
+    };
+    await handlerOf(reportProgress)(ctx, {
+      taskId: "t1",
+      agentId: "agent-1",
+      message: "halfway",
+      level: "info",
+    });
+    expect(ctx.db.patch).toHaveBeenCalledWith("t1", {
+      startedAt: expect.any(Number),
+    });
+  });
+
+  it("reportProgress does not refresh startedAt for a different agent", async () => {
+    const ctx = {
+      db: {
+        get: vi.fn(async () => ({ claimedBy: "agent-2" })),
+        patch: vi.fn(async () => undefined),
+        insert: vi.fn(async () => "log-1"),
+      },
+    };
+    await handlerOf(reportProgress)(ctx, {
+      taskId: "t1",
+      agentId: "agent-1",
+      message: "halfway",
+      level: "info",
+    });
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+  });
+
+  it("watchdog skips stuck tasks with no claiming agent", async () => {
+    const stuck = {
+      _id: "t1",
+      status: "in_progress",
+      waitingForClarification: false,
+      claimedBy: undefined,
+      startedAt: Date.now() - 31 * 60 * 1000,
+      retryCount: 0,
+      maxRetries: 3,
+    };
+    const ctx = {
+      db: {
+        query: vi.fn(() => ({
+          withIndex: vi.fn(() => ({
+            collect: vi.fn(async () => [stuck]),
+          })),
+        })),
+        patch: vi.fn(async () => undefined),
+        insert: vi.fn(async () => "log-1"),
+      },
+    };
+    await handlerOf(resetStuckTasks)(ctx, {});
     expect(ctx.db.patch).not.toHaveBeenCalled();
     expect(ctx.db.insert).not.toHaveBeenCalled();
   });

@@ -77,13 +77,20 @@ export const reportProgress = mutation({
     level: v.union(v.literal("info"), v.literal("warn"), v.literal("error")),
   },
   handler: async (ctx, args) => {
+    const now = Date.now();
     await ctx.db.insert("taskLogs", {
       taskId: args.taskId,
       agentId: args.agentId,
       message: args.message,
       level: args.level,
-      timestamp: Date.now(),
+      timestamp: now,
     });
+    // Refresh the activity timestamp so the watchdog measures time since the
+    // last progress report, not since the original claim.
+    const task = await ctx.db.get(args.taskId);
+    if (task?.claimedBy === args.agentId) {
+      await ctx.db.patch(args.taskId, { startedAt: now });
+    }
   },
 });
 
