@@ -74,8 +74,23 @@ export const updateProject = mutation({
 export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await ctx.db.delete(args.projectId as any);
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(args.projectId);
+    if (!project) throw new Error("Project not found");
+    if (
+      project.ownerUserId &&
+      String(project.ownerUserId) !== String(identity.subject)
+    )
+      throw new Error("Not authorized");
+    const tasks = await ctx.db
+      .query("tasks")
+      .filter((q) => q.eq(q.field("projectId"), args.projectId))
+      .collect();
+    for (const task of tasks) {
+      await ctx.db.delete(task._id);
+    }
+    await ctx.db.delete(args.projectId);
   },
 });
 

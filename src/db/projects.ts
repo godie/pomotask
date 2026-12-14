@@ -30,5 +30,8 @@ export async function updateProject(id: string, data: Partial<Project>): Promise
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  await db.projects.delete(id)
+  await db.transaction('rw', [db.projects, db.tasks], async () => {
+    await db.tasks.where('projectId').equals(id).delete()
+    await db.projects.delete(id)
+  })
 }
