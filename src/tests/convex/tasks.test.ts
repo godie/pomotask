@@ -217,7 +217,9 @@ import {
   updatePomotaskTask,
   completePomotaskPomodoro,
   reportProgress,
+  migrateUserTask,
 } from "../../../convex/tasks";
+import { migrateUserProject } from "../../../convex/projects";
 import { resetStuckTasks } from "../../../convex/watchdog";
 
 describe("canAccessTask", () => {
@@ -390,6 +392,56 @@ describe("agent progress + watchdog guard", () => {
     };
     await handlerOf(resetStuckTasks)(ctx, {});
     expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe("migration dedupe by externalId", () => {
+  const handlerOf = (fn: unknown) =>
+    (fn as { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> }).handler;
+
+  function dedupeCtx(existing: unknown) {
+    return {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
+      db: {
+        query: vi.fn(() => ({
+          filter: vi.fn(() => ({
+            first: vi.fn(async () => existing),
+          })),
+        })),
+        insert: vi.fn(async () => "new-id"),
+      },
+    };
+  }
+
+  it("migrateUserTask returns the existing doc instead of inserting a duplicate", async () => {
+    const ctx = dedupeCtx({ _id: "existing-task" });
+    const result = await handlerOf(migrateUserTask)(ctx, {
+      projectId: "p1",
+      ownerUserId: "user-1",
+      externalId: "dexie-task-1",
+      title: "T",
+      estimatedPomodoros: 2,
+      realPomodoros: 0,
+      status: "pending",
+      createdAt: 1000,
+    });
+    expect(result).toBe("existing-task");
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("migrateUserProject returns the existing doc instead of inserting a duplicate", async () => {
+    const ctx = dedupeCtx({ _id: "existing-project" });
+    const result = await handlerOf(migrateUserProject)(ctx, {
+      ownerUserId: "user-1",
+      externalId: "dexie-project-1",
+      name: "P",
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    expect(result).toBe("existing-project");
     expect(ctx.db.insert).not.toHaveBeenCalled();
   });
 });

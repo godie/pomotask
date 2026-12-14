@@ -11,6 +11,7 @@ export default defineSchema({
 
   projects: defineTable({
     ownerUserId: v.id("users"),
+    externalId: v.optional(v.string()), // Dexie id during migration; dedupes retries
     name: v.string(),
     description: v.optional(v.string()),
     baseBranch: v.optional(v.string()),
@@ -32,6 +33,7 @@ export default defineSchema({
   tasks: defineTable({
     projectId: v.id("projects"),
     ownerUserId: v.optional(v.id("users")),
+    externalId: v.optional(v.string()), // Dexie id during migration; dedupes retries
     title: v.string(),
     description: v.optional(v.string()),
     type: v.string(),

@@ -89,6 +89,7 @@ export const deleteProject = mutation({
 export const migrateUserProject = mutation({
   args: {
     ownerUserId: v.id("users"),
+    externalId: v.optional(v.string()),
     name: v.string(),
     description: v.optional(v.string()),
     color: v.optional(v.string()),
@@ -99,8 +100,21 @@ export const migrateUserProject = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || identity.subject !== args.ownerUserId)
       throw new Error("Not authenticated");
+    if (args.externalId !== undefined) {
+      const existing = await ctx.db
+        .query("projects")
+        .filter((q) =>
+          q.and(
+            q.eq(q.field("ownerUserId"), args.ownerUserId),
+            q.eq(q.field("externalId"), args.externalId),
+          ),
+        )
+        .first();
+      if (existing) return existing._id;
+    }
     return await ctx.db.insert("projects", {
       ownerUserId: args.ownerUserId,
+      externalId: args.externalId,
       name: args.name,
       description: args.description,
       color: args.color ?? "#6366f1",

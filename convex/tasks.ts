@@ -526,14 +526,28 @@ export const migrateUserTask = mutation({
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
+    externalId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || identity.subject !== args.ownerUserId)
       throw new Error("Not authenticated");
+    if (args.externalId !== undefined) {
+      const existing = await ctx.db
+        .query("tasks")
+        .filter((q) =>
+          q.and(
+            q.eq(q.field("ownerUserId"), args.ownerUserId),
+            q.eq(q.field("externalId"), args.externalId),
+          ),
+        )
+        .first();
+      if (existing) return existing._id;
+    }
     return await ctx.db.insert("tasks", {
       projectId: args.projectId,
       ownerUserId: args.ownerUserId,
+      externalId: args.externalId,
       title: args.title,
       type: "pomotask",
       status: args.status,

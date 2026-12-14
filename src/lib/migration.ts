@@ -49,6 +49,7 @@ export async function migrateLocalDataToConvex(
     dexieProjects.map((p) =>
       convex.mutation(api.projects.migrateUserProject, {
         ownerUserId: ownerUserId as Id<"users">,
+        externalId: p.id,
         name: p.name,
         description: p.description,
         color: p.color,
@@ -102,6 +103,7 @@ export async function migrateLocalDataToConvex(
       return convex.mutation(api.tasks.migrateUserTask, {
         projectId: convexProjectId,
         ownerUserId: ownerUserId as Id<"users">,
+        externalId: t.id,
         title: t.name,
         estimatedPomodoros: t.estimatedPomodoros,
         realPomodoros: t.realPomodoros,
