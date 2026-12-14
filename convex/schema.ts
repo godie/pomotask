@@ -11,6 +11,7 @@ export default defineSchema({
 
   projects: defineTable({
     ownerUserId: v.id("users"),
+    externalId: v.optional(v.string()), // Dexie id during migration; dedupes retries
     name: v.string(),
     description: v.optional(v.string()),
     baseBranch: v.optional(v.string()),
@@ -32,6 +33,7 @@ export default defineSchema({
   tasks: defineTable({
     projectId: v.id("projects"),
     ownerUserId: v.optional(v.id("users")),
+    externalId: v.optional(v.string()), // Dexie id during migration; dedupes retries
     title: v.string(),
     description: v.optional(v.string()),
     type: v.string(),
@@ -56,7 +58,20 @@ export default defineSchema({
     realPomodoros: v.optional(v.number()),
     completedAt: v.optional(v.number()),
     updatedAt: v.optional(v.number()),
-  }).index("by_status_type", ["status", "type"]),
+  })
+    .index("by_status_type", ["status", "type"])
+    .index("by_owner", ["ownerUserId"]),
+
+  sessions: defineTable({
+    taskId: v.optional(v.id("tasks")), // optional: free focus sessions have no task
+    ownerUserId: v.optional(v.id("users")),
+    startedAt: v.number(),
+    completedAt: v.optional(v.number()),
+    type: v.union(v.literal("focus"), v.literal("short_break"), v.literal("long_break")),
+    durationSeconds: v.number(),
+  })
+    .index("by_task", ["taskId"])
+    .index("by_owner", ["ownerUserId"]),
 
   taskLogs: defineTable({
     taskId: v.id("tasks"),

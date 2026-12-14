@@ -74,8 +74,23 @@ export const updateProject = mutation({
 export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await ctx.db.delete(args.projectId as any);
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(args.projectId);
+    if (!project) throw new Error("Project not found");
+    if (
+      project.ownerUserId &&
+      String(project.ownerUserId) !== String(identity.subject)
+    )
+      throw new Error("Not authorized");
+    const tasks = await ctx.db
+      .query("tasks")
+      .filter((q) => q.eq(q.field("projectId"), args.projectId))
+      .collect();
+    for (const task of tasks) {
+      await ctx.db.delete(task._id);
+    }
+    await ctx.db.delete(args.projectId);
   },
 });
 
@@ -89,6 +104,7 @@ export const deleteProject = mutation({
 export const migrateUserProject = mutation({
   args: {
     ownerUserId: v.id("users"),
+    externalId: v.optional(v.string()),
     name: v.string(),
     description: v.optional(v.string()),
     color: v.optional(v.string()),
@@ -99,8 +115,21 @@ export const migrateUserProject = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || identity.subject !== args.ownerUserId)
       throw new Error("Not authenticated");
+    if (args.externalId !== undefined) {
+      const existing = await ctx.db
+        .query("projects")
+        .filter((q) =>
+          q.and(
+            q.eq(q.field("ownerUserId"), args.ownerUserId),
+            q.eq(q.field("externalId"), args.externalId),
+          ),
+        )
+        .first();
+      if (existing) return existing._id;
+    }
     return await ctx.db.insert("projects", {
       ownerUserId: args.ownerUserId,
+      externalId: args.externalId,
       name: args.name,
       description: args.description,
       color: args.color ?? "#6366f1",

@@ -23,7 +23,7 @@ export interface Task {
 
 export interface PomodoroSession {
   id: string
-  taskId: string
+  taskId: string | null
   startedAt: number
   completedAt: number         // only set if fully completed
   type: 'focus' | 'short_break' | 'long_break'

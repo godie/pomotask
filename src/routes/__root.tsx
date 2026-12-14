@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { Timer, Layers, ListTodo, Download } from "lucide-react";
 // import { TanStackRouterDevtools } from "@tanstack/router-devtools";
@@ -6,11 +7,27 @@ import { formatTime } from "@/lib/utils";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
 import { NotFound } from "@/components/ui/NotFound";
 import { AuthNav } from "@/components/auth/AuthNav";
+import { useConvexAuth } from "convex/react";
+import { isConvexConfigured } from "@/lib/convex";
+import { setPomodoroDataSource } from "@/lib/pomodoroRecorder";
 
 export function RootLayout() {
   const { status, secondsLeft, mode } = useTimerStore();
   const isRunning = status === "running";
   const { isInstallable, install } = usePWAInstall();
+  const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
+  useEffect(() => {
+    // Configuration first: offline builds are "dexie" even while auth loads.
+    // When configured, auth-unresolved stays "unknown" so refresh-recovery
+    // drops instead of guessing Dexie (see pomodoroRecorder).
+    if (!isConvexConfigured) {
+      setPomodoroDataSource("dexie");
+    } else if (isAuthLoading) {
+      setPomodoroDataSource("unknown");
+    } else {
+      setPomodoroDataSource(isAuthenticated ? "convex" : "dexie");
+    }
+  }, [isAuthenticated, isAuthLoading]);
 
   return (
     <div className="min-h-screen bg-background text-foreground font-body">

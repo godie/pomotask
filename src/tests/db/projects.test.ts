@@ -8,6 +8,8 @@ import {
 } from "@/db/projects";
 import { db } from "@/db/schema";
 
+const mockTasksDelete = vi.fn(async () => 0);
+
 vi.mock("@/db/schema", () => ({
   db: {
     projects: {
@@ -17,6 +19,12 @@ vi.mock("@/db/schema", () => ({
       update: vi.fn(),
       delete: vi.fn(),
     },
+    tasks: {
+      where: vi.fn(() => ({
+        equals: vi.fn(() => ({ delete: mockTasksDelete })),
+      })),
+    },
+    transaction: vi.fn(async (_mode: string, _tables: unknown, cb: () => Promise<void>) => cb()),
   },
 }));
 
@@ -110,9 +118,10 @@ describe("db/projects", () => {
     });
   });
 
-  it("deleteProject calls db.projects.delete with correct id", async () => {
+  it("deleteProject cascades to the project's tasks", async () => {
     await deleteProject("123");
 
+    expect(mockTasksDelete).toHaveBeenCalled();
     expect(db.projects.delete).toHaveBeenCalledWith("123");
   });
 });

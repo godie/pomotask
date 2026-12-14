@@ -125,6 +125,7 @@ describe("migrateLocalDataToConvex", () => {
       expect.anything(), // api.projects.migrateUserProject
       {
         ownerUserId: "user-1",
+        externalId: "proj-1",
         name: "Alpha",
         description: undefined,
         color: "#6366f1",

@@ -5,6 +5,22 @@ export const SHORT_BREAK = 5 * 60
 export const LONG_BREAK = 15 * 60
 export const POMODOROS_UNTIL_LONG_BREAK = 4
 
+export type PomodoroMode = 'focus' | 'short_break' | 'long_break'
+
+export interface PomodoroDurations {
+  focusSeconds: number
+  shortBreakSeconds: number
+  longBreakSeconds: number
+}
+
+export function durationForMode(mode: PomodoroMode, d: PomodoroDurations): number {
+  return mode === 'focus'
+    ? d.focusSeconds
+    : mode === 'short_break'
+      ? d.shortBreakSeconds
+      : d.longBreakSeconds
+}
+
 export function shouldSplitTask(estimatedPomodoros: number): boolean {
   return estimatedPomodoros > 5
 }

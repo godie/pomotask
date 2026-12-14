@@ -21,7 +21,6 @@ describe("TimerControls", () => {
     mode: "focus" as const,
     secondsLeft: 1500,
     pomodorosCompleted: 0,
-    totalPomodorosToday: 0,
     activeTaskId: null,
     start: mockStart,
     pause: mockPause,
