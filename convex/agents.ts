@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { isOwnedBy, requireUserId } from "./lib/auth";
 
 export const registerAgent = mutation({
   args: {
@@ -8,7 +9,10 @@ export const registerAgent = mutation({
     capabilities: v.array(v.string()),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const agentId = await ctx.db.insert("agents", {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ownerUserId: userId as any,
       name: args.name,
       type: args.type,
       status: "active",
@@ -25,15 +29,19 @@ export const heartbeatAgent = mutation({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const agent = await ctx.db.get(args.agentId);
-    if (!agent) throw new Error("Agent not found");
+    if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
 
+    const now = Date.now();
     await ctx.db.patch(args.agentId, {
-      lastSeenAt: Date.now(),
+      lastSeenAt: now,
       status: "active",
     });
 
-    return { agentId: args.agentId, status: "alive", lastSeenAt: Date.now() };
+    return { agentId: args.agentId, status: "alive", lastSeenAt: now };
   },
 });
 
@@ -42,23 +50,34 @@ export const getAgentStatus = query({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const agent = await ctx.db.get(args.agentId);
-    if (!agent) return null;
+    if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
 
-    const tasksClaimed = (await ctx.db
-      .query("tasks")
-      .filter((q) => q.eq(q.field("claimedBy"), args.agentId))
-      .collect()).length;
+    const tasksClaimed = (
+      await ctx.db
+        .query("tasks")
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId as any))
+        .filter((q) => q.eq(q.field("claimedBy"), args.agentId))
+        .collect()
+    ).length;
 
-    const tasksCompleted = (await ctx.db
-      .query("tasks")
-      .filter((q) =>
-        q.and(
-          q.eq(q.field("claimedBy"), args.agentId),
-          q.eq(q.field("status"), "completed"),
-        ),
-      )
-      .collect()).length;
+    const tasksCompleted = (
+      await ctx.db
+        .query("tasks")
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId as any))
+        .filter((q) =>
+          q.and(
+            q.eq(q.field("claimedBy"), args.agentId),
+            q.eq(q.field("status"), "completed"),
+          ),
+        )
+        .collect()
+    ).length;
 
     return {
       agentId: args.agentId,

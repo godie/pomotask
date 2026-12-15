@@ -336,8 +336,15 @@ describe("agent progress + watchdog guard", () => {
 
   it("reportProgress refreshes startedAt for the claiming agent", async () => {
     const ctx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
       db: {
-        get: vi.fn(async () => ({ claimedBy: "agent-1" })),
+        get: vi.fn(async (id: string) =>
+          id === "t1"
+            ? { _id: "t1", ownerUserId: "user-1", claimedBy: "agent-1" }
+            : { _id: "agent-1", ownerUserId: "user-1" },
+        ),
         patch: vi.fn(async () => undefined),
         insert: vi.fn(async () => "log-1"),
       },
@@ -353,20 +360,30 @@ describe("agent progress + watchdog guard", () => {
     });
   });
 
-  it("reportProgress does not refresh startedAt for a different agent", async () => {
+  it("reportProgress rejects a different agent without writing logs or refreshing startedAt", async () => {
     const ctx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
       db: {
-        get: vi.fn(async () => ({ claimedBy: "agent-2" })),
+        get: vi.fn(async (id: string) =>
+          id === "t1"
+            ? { _id: "t1", ownerUserId: "user-1", claimedBy: "agent-2" }
+            : { _id: "agent-1", ownerUserId: "user-1" },
+        ),
         patch: vi.fn(async () => undefined),
         insert: vi.fn(async () => "log-1"),
       },
     };
-    await handlerOf(reportProgress)(ctx, {
-      taskId: "t1",
-      agentId: "agent-1",
-      message: "halfway",
-      level: "info",
-    });
+    await expect(
+      handlerOf(reportProgress)(ctx, {
+        taskId: "t1",
+        agentId: "agent-1",
+        message: "halfway",
+        level: "info",
+      }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.insert).not.toHaveBeenCalled();
     expect(ctx.db.patch).not.toHaveBeenCalled();
   });
 
