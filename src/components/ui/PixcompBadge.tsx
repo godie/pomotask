@@ -1,13 +1,17 @@
 export function PixcompBadge() {
   return (
-    <div className="fixed top-[68px] left-3 z-40 flex items-center gap-2 rounded-full border border-outline/20 bg-surface/85 px-3 py-1 text-xs text-on_surface_variant shadow-lg backdrop-blur">
+    <div className="fixed bottom-20 left-3 z-40 flex items-center gap-2 rounded-full border border-outline/20 bg-surface/85 px-3 py-1 text-xs text-on_surface_variant shadow-lg backdrop-blur md:bottom-4">
       <a
         href="https://pixcomp.com"
         target="_blank"
         rel="noreferrer"
-        className="font-headline font-bold text-on_surface"
+        aria-label="Pixcomp"
       >
-        Pixcomp
+        <img
+          src="/img/powered-pixcomp.png"
+          alt="Pixcomp"
+          className="h-4 w-auto"
+        />
       </a>
       <span>© 2026</span>
       <a

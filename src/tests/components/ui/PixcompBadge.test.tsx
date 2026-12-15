@@ -5,9 +5,13 @@ import { PixcompBadge } from "@/components/ui/PixcompBadge";
 describe("PixcompBadge", () => {
   it("links to Pixcomp and its socials with the copyright year", () => {
     render(<PixcompBadge />);
-    expect(screen.getByText("Pixcomp").closest("a")).toHaveAttribute(
+    expect(screen.getByAltText("Pixcomp").closest("a")).toHaveAttribute(
       "href",
       "https://pixcomp.com",
+    );
+    expect(screen.getByAltText("Pixcomp")).toHaveAttribute(
+      "src",
+      "/img/powered-pixcomp.png",
     );
     expect(screen.getByText(/2026/)).toBeInTheDocument();
     expect(
