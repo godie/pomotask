@@ -3,11 +3,11 @@ import { authTables } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 
 export default defineSchema({
+  // No custom `users` table: Convex Auth owns it via authTables (name/email
+  // optional, plus image/isAnonymous/...). A stricter override here broke
+  // sign-up — Password creates users with only an email, Google with an
+  // image the old validator rejected.
   ...authTables,
-  users: defineTable({
-    name: v.string(),
-    email: v.string(),
-  }),
 
   projects: defineTable({
     ownerUserId: v.id("users"),
