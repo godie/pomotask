@@ -61,6 +61,30 @@ export default tseslint.config(
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true, allowExportNames: ['Route'] }],
     },
   },
+  // Enforce shared conditional Convex query wrapper across src/
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/hooks/useConvexQueryWhenActive.ts',
+      'src/tests/**/*.{ts,tsx}',
+      '**/*.test.{ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'convex/react',
+              importNames: ['useQuery'],
+              message:
+                'Use useConvexQueryWhenActive from "@/hooks/useConvexQueryWhenActive" instead of importing useQuery directly from "convex/react".',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // Relax rules for test files (vi.fn mocking requires any)
   {
     files: ['src/tests/**/*.{ts,tsx}', '**/*.test.{ts,tsx}'],

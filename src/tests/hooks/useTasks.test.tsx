@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { useTasksByProject, useCreateTask, useTask } from "@/hooks/useTasks";
+import { useConvexAuth, useQuery as useConvexQuery } from "convex/react";
+import { api } from "../../../convex/_generated/api";
+import {
+  useAllTasks,
+  useTasksByProject,
+  useCreateTask,
+  useTask,
+} from "@/hooks/useTasks";
 import * as dbTasks from "@/db/tasks";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
@@ -77,5 +84,160 @@ describe("useTask hook", () => {
     expect(result.current.isLoading).toBe(false);
     expect(result.current.data).toBeUndefined();
     expect(dbTasks.getTaskById).not.toHaveBeenCalled();
+  });
+});
+
+describe("useTasks Convex skip and active query gating", () => {
+  beforeEach(() => {
+    queryClient.clear();
+    vi.clearAllMocks();
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: false,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue(undefined);
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useAllTasks in Dexie mode", () => {
+    vi.mocked(dbTasks.getAllTasks).mockResolvedValue([]);
+    renderHook(() => useAllTasks(), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.listAllPomotaskTasks,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useAllTasks while auth is loading", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: true,
+      isAuthenticated: false,
+    });
+    vi.mocked(dbTasks.getAllTasks).mockResolvedValue([]);
+    renderHook(() => useAllTasks(), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.listAllPomotaskTasks,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useTasksByProject in Dexie mode", () => {
+    vi.mocked(dbTasks.getTasksByProject).mockResolvedValue([]);
+    renderHook(() => useTasksByProject("p1"), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.listPomotaskTasksByProject,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useTask in Dexie mode", () => {
+    vi.mocked(dbTasks.getTaskById).mockResolvedValue(undefined);
+    renderHook(() => useTask("t1"), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.getPomotaskTask,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' for useTasksByProject('') in Convex mode and stays idle", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    const { result } = renderHook(() => useTasksByProject(""), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.listPomotaskTasksByProject,
+      "skip",
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("passes literal 'skip' for useTask(undefined) in Convex mode and stays idle", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    const { result } = renderHook(() => useTask(undefined), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.getPomotaskTask,
+      "skip",
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("passes {} for useAllTasks in Convex mode and maps Convex documents", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue([
+      {
+        _id: "task-1",
+        _creationTime: 1000,
+        projectId: "proj-1",
+        title: "Cloud Task",
+        estimatedPomodoros: 2,
+        realPomodoros: 1,
+        status: "pending",
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    ]);
+    const { result } = renderHook(() => useAllTasks(), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.listAllPomotaskTasks,
+      {},
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isSuccess).toBe(true);
+    expect(result.current.data).toHaveLength(1);
+    expect(result.current.data?.[0]?.name).toBe("Cloud Task");
+  });
+
+  it("passes { projectId } for useTasksByProject in Convex mode", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue([]);
+    const { result } = renderHook(() => useTasksByProject("proj-1"), {
+      wrapper,
+    });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.tasks.listPomotaskTasksByProject,
+      { projectId: "proj-1" },
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isSuccess).toBe(true);
+    expect(result.current.data).toEqual([]);
+  });
+
+  it("passes { taskId } for useTask in Convex mode", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue({
+      _id: "task-42",
+      _creationTime: 2000,
+      projectId: "proj-1",
+      title: "Focused Task",
+      estimatedPomodoros: 4,
+      realPomodoros: 2,
+      status: "in_progress",
+      createdAt: 2000,
+      updatedAt: 2000,
+    });
+    const { result } = renderHook(() => useTask("task-42"), { wrapper });
+    expect(useConvexQuery).toHaveBeenCalledWith(api.tasks.getPomotaskTask, {
+      taskId: "task-42",
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data?.id).toBe("task-42");
+    expect(result.current.data?.name).toBe("Focused Task");
   });
 });

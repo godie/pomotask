@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { useConvexAuth, useQuery } from "convex/react";
+import { api } from "../../../convex/_generated/api";
 import { migrateLocalDataToConvex } from "@/lib/migration";
 import { useMigration } from "@/hooks/useMigration";
 
@@ -28,6 +29,7 @@ describe("useMigration", () => {
     expect(result.current.status).toBe("idle");
     expect(result.current.error).toBeNull();
     expect(migrateLocalDataToConvex).not.toHaveBeenCalled();
+    expect(useQuery).toHaveBeenCalledWith(api.users.getCurrentUserId, "skip");
   });
 
   it("returns idle status while auth is still loading", () => {
@@ -39,6 +41,7 @@ describe("useMigration", () => {
     const { result } = renderHook(() => useMigration());
     expect(result.current.status).toBe("idle");
     expect(migrateLocalDataToConvex).not.toHaveBeenCalled();
+    expect(useQuery).toHaveBeenCalledWith(api.users.getCurrentUserId, "skip");
   });
 
   // ── Happy path: idle → migrating → done ──
@@ -53,6 +56,7 @@ describe("useMigration", () => {
     const { result } = renderHook(() => useMigration());
 
     // Immediately after render: status is "migrating" (setState before the promise)
+    expect(useQuery).toHaveBeenCalledWith(api.users.getCurrentUserId, {});
     expect(result.current.status).toBe("migrating");
     expect(result.current.error).toBeNull();
     expect(migrateLocalDataToConvex).toHaveBeenCalledTimes(1);

@@ -1,5 +1,5 @@
 import { useQuery as useReactQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useQuery as useConvexQuery, useMutation as useConvexMutation } from "convex/react";
+import { useMutation as useConvexMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id, Doc } from "../../convex/_generated/dataModel";
 import {
@@ -13,6 +13,7 @@ import {
 } from "@/db/tasks";
 import { queryKeys } from "@/lib/queryKeys";
 import { useDataSource, useDataSourceGetter } from "@/hooks/useDataSource";
+import { useConvexQueryWhenActive } from "@/hooks/useConvexQueryWhenActive";
 import { mapConvexTaskToPomotask } from "@/lib/convex-mappers";
 import type { Task } from "@/types";
 
@@ -28,8 +29,8 @@ export function useAllTasks() {
     enabled: source === "dexie",
   });
 
-  // Convex path (always called; returns [] when not authenticated)
-  const convexData = useConvexQuery(api.tasks.listAllPomotaskTasks);
+  // Convex path (always called; skipped when not on Convex)
+  const convexData = useConvexQueryWhenActive(api.tasks.listAllPomotaskTasks, {});
 
   if (source === "convex") {
     return {
@@ -53,9 +54,9 @@ export function useTasksByProject(projectId: string) {
     enabled: !!projectId && source === "dexie",
   });
 
-  const convexData = useConvexQuery(
+  const convexData = useConvexQueryWhenActive(
     api.tasks.listPomotaskTasksByProject,
-    { projectId: projectId || "skip" },
+    projectId ? { projectId } : "skip",
   );
 
   if (source === "convex") {
@@ -85,10 +86,10 @@ export function useTask(id: string | undefined) {
     enabled: !!id && source === "dexie",
   });
 
-  // useConvexQuery infers a union across all tables; narrow to tasks doc type
-  const convexDoc = useConvexQuery(
+  // useConvexQueryWhenActive infers a union across all tables; narrow to tasks doc type
+  const convexDoc = useConvexQueryWhenActive(
     api.tasks.getPomotaskTask,
-    { taskId: id || "skip" },
+    id ? { taskId: id } : "skip",
   ) as Doc<"tasks"> | null | undefined;
 
   if (source === "convex") {

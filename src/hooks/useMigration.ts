@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useConvexAuth } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { useConvexQueryWhenActive } from "@/hooks/useConvexQueryWhenActive";
 import { migrateLocalDataToConvex } from "@/lib/migration";
 import { db } from "@/db/schema";
 
@@ -70,7 +71,7 @@ async function seedE2ETestData(): Promise<string> {
  */
 export function useMigration(): MigrationState {
   const { isAuthenticated, isLoading } = useConvexAuth();
-  const userId = useQuery(api.users.getCurrentUserId);
+  const userId = useConvexQueryWhenActive(api.users.getCurrentUserId, {});
   const hasMigrated = useRef(false);
   const [state, setState] = useState<MigrationState>({
     status: "idle",
