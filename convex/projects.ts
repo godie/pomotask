@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { isOwnedBy } from "./lib/auth";
 
 /** List all projects owned by the authenticated user */
 export const listProjects = query({
@@ -14,13 +15,23 @@ export const listProjects = query({
   },
 });
 
-/** Get a single project by ID (returns null when projectId is empty/invalid) */
+/** Get a single project by ID (returns null when unauthenticated, invalid, or not owned) */
 export const getProject = query({
   args: { projectId: v.string() },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
     if (!args.projectId || args.projectId === "skip") return null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return await ctx.db.get(args.projectId as any);
+
+    const projectId = ctx.db.normalizeId("projects", args.projectId);
+    if (!projectId) return null;
+
+    const project = await ctx.db.get(projectId);
+    if (!project || !isOwnedBy(project.ownerUserId, identity.subject)) {
+      return null;
+    }
+
+    return project;
   },
 });
 

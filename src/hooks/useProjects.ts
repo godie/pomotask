@@ -1,7 +1,7 @@
 import { useQuery as useReactQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMutation as useConvexMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import type { Id, Doc } from "../../convex/_generated/dataModel";
+import type { Id } from "../../convex/_generated/dataModel";
 import {
   getAllProjects,
   getProjectById,
@@ -55,11 +55,10 @@ export function useProject(id: string | undefined) {
     enabled: !!id && source === "dexie",
   });
 
-  // useConvexQueryWhenActive infers a union across all tables; narrow to projects doc type
   const convexDoc = useConvexQueryWhenActive(
     api.projects.getProject,
     id ? { projectId: id } : "skip",
-  ) as Doc<"projects"> | null | undefined;
+  );
 
   if (source === "convex") {
     const mapped = convexDoc ? mapConvexProjectToPomotask(convexDoc) : undefined;
