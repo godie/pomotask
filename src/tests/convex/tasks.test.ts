@@ -212,8 +212,11 @@ describe("Convex queries in tasks.ts", () => {
 });
 
 import {
+  MAX_ESTIMATED_POMODOROS,
+  assertValidEstimatedPomodoros,
   canAccessTask,
   canAccessPomotaskTask,
+  createPomotaskTask,
   updatePomotaskTask,
   deletePomotaskTask,
   splitPomotaskTask,
@@ -1141,3 +1144,254 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
     });
   });
 });
+
+describe("estimatedPomodoros bounds and split guards", () => {
+  type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
+  const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+
+  const invalidValues = [
+    0,
+    -1,
+    -100,
+    MAX_ESTIMATED_POMODOROS + 1,
+    500,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    1.5,
+    2.7,
+    9.99,
+  ];
+
+  const validValues = [1, 2, 5, MAX_ESTIMATED_POMODOROS];
+
+  it("assertValidEstimatedPomodoros accepts integers 1..10 and rejects invalid values", () => {
+    for (const val of validValues) {
+      expect(() => {
+        assertValidEstimatedPomodoros(val);
+      }).not.toThrow();
+    }
+    for (const val of invalidValues) {
+      expect(() => {
+        assertValidEstimatedPomodoros(val);
+      }).toThrow(/estimatedPomodoros must be an integer between 1 and 10/);
+    }
+  });
+
+  it("createPomotaskTask rejects out-of-range, non-finite, and fractional estimatedPomodoros without inserting", async () => {
+    const ctx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
+      db: {
+        get: vi.fn(async () => ({
+          _id: "proj-1",
+          ownerUserId: "user-1",
+          name: "Project",
+        })),
+        insert: vi.fn(async () => "task-1"),
+      },
+    };
+
+    for (const bad of invalidValues) {
+      await expect(
+        handlerOf(createPomotaskTask)(ctx, {
+          projectId: "proj-1",
+          title: "CANARY_UNBOUNDED_CREATE",
+          estimatedPomodoros: bad,
+        }),
+      ).rejects.toThrow(/estimatedPomodoros must be an integer between 1 and 10/);
+    }
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    for (const good of validValues) {
+      const id = await handlerOf(createPomotaskTask)(ctx, {
+        projectId: "proj-1",
+        title: `Valid ${String(good)}`,
+        estimatedPomodoros: good,
+      });
+      expect(id).toBe("task-1");
+    }
+    expect(ctx.db.insert).toHaveBeenCalledTimes(validValues.length);
+  });
+
+  it("updatePomotaskTask rejects invalid estimatedPomodoros without patching and allows 1..10", async () => {
+    const ctx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
+      db: {
+        get: vi.fn(async () => ({
+          _id: "t1",
+          type: "pomotask",
+          ownerUserId: "user-1",
+          status: "pending",
+          estimatedPomodoros: 2,
+        })),
+        patch: vi.fn(async () => undefined),
+      },
+    };
+
+    for (const bad of invalidValues) {
+      await expect(
+        handlerOf(updatePomotaskTask)(ctx, {
+          taskId: "t1",
+          estimatedPomodoros: bad,
+        }),
+      ).rejects.toThrow(/estimatedPomodoros must be an integer between 1 and 10/);
+    }
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+
+    for (const good of validValues) {
+      await handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "t1",
+        estimatedPomodoros: good,
+      });
+    }
+    expect(ctx.db.patch).toHaveBeenCalledTimes(validValues.length);
+  });
+
+  it("migrateUserTask rejects invalid estimatedPomodoros without inserting and allows 1..10", async () => {
+    const ctx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
+      db: {
+        get: vi.fn(async () => ({
+          _id: "proj-1",
+          ownerUserId: "user-1",
+        })),
+        query: vi.fn(() => ({
+          filter: vi.fn(() => ({
+            first: vi.fn(async () => null),
+          })),
+        })),
+        insert: vi.fn(async () => "migrated-1"),
+      },
+    };
+
+    for (const bad of invalidValues) {
+      await expect(
+        handlerOf(migrateUserTask)(ctx, {
+          projectId: "proj-1",
+          ownerUserId: "user-1",
+          title: "Migrated Task",
+          estimatedPomodoros: bad,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1000,
+        }),
+      ).rejects.toThrow(/estimatedPomodoros must be an integer between 1 and 10/);
+    }
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    for (const good of validValues) {
+      const id = await handlerOf(migrateUserTask)(ctx, {
+        projectId: "proj-1",
+        ownerUserId: "user-1",
+        title: `Migrated ${String(good)}`,
+        estimatedPomodoros: good,
+        realPomodoros: 0,
+        status: "pending",
+        createdAt: 1000,
+      });
+      expect(id).toBe("migrated-1");
+    }
+    expect(ctx.db.insert).toHaveBeenCalledTimes(validValues.length);
+  });
+
+  it("splitPomotaskTask rejects legacy tasks with invalid estimatedPomodoros (including > 10, fractional, non-finite) and <= 1", async () => {
+    for (const bad of invalidValues) {
+      const ctx = {
+        auth: {
+          getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        },
+        db: {
+          get: vi.fn(async () => ({
+            _id: "t1",
+            projectId: "proj-1",
+            ownerUserId: "user-1",
+            title: "Legacy Oversized",
+            type: "pomotask",
+            status: "pending",
+            estimatedPomodoros: bad,
+          })),
+          patch: vi.fn(async () => undefined),
+          insert: vi.fn(async () => "sub-1"),
+        },
+      };
+
+      await expect(
+        handlerOf(splitPomotaskTask)(ctx, { taskId: "t1" }),
+      ).rejects.toThrow(/estimatedPomodoros must be an integer between 1 and 10/);
+      expect(ctx.db.patch).not.toHaveBeenCalled();
+      expect(ctx.db.insert).not.toHaveBeenCalled();
+    }
+
+    // Still rejects estimatedPomodoros === 1
+    const singleCtx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
+      db: {
+        get: vi.fn(async () => ({
+          _id: "t1",
+          projectId: "proj-1",
+          ownerUserId: "user-1",
+          title: "Single",
+          type: "pomotask",
+          status: "pending",
+          estimatedPomodoros: 1,
+        })),
+        patch: vi.fn(async () => undefined),
+        insert: vi.fn(async () => "sub-1"),
+      },
+    };
+    await expect(
+      handlerOf(splitPomotaskTask)(singleCtx, { taskId: "t1" }),
+    ).rejects.toThrow("Only tasks with estimatedPomodoros > 1 can be split");
+    expect(singleCtx.db.patch).not.toHaveBeenCalled();
+    expect(singleCtx.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("splitPomotaskTask allows splitting 2..10 once and rejects splitting an already-divided task", async () => {
+    let currentTask = {
+      _id: "t1",
+      projectId: "proj-1",
+      ownerUserId: "user-1",
+      title: "Splittable",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: MAX_ESTIMATED_POMODOROS,
+    };
+
+    let subSeq = 0;
+    const ctx = {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+      },
+      db: {
+        get: vi.fn(async () => ({ ...currentTask })),
+        patch: vi.fn(async (_id: string, patch: Record<string, unknown>) => {
+          currentTask = { ...currentTask, ...patch };
+        }),
+        insert: vi.fn(async () => `sub-${String(++subSeq)}`),
+      },
+    };
+
+    const subtaskIds = await handlerOf(splitPomotaskTask)(ctx, {
+      taskId: "t1",
+    });
+    expect(subtaskIds).toHaveLength(MAX_ESTIMATED_POMODOROS);
+    expect(currentTask.status).toBe("divided");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(MAX_ESTIMATED_POMODOROS);
+
+    // Calling splitPomotaskTask a second time must fail without inserting more subtasks
+    await expect(
+      handlerOf(splitPomotaskTask)(ctx, { taskId: "t1" }),
+    ).rejects.toThrow("Task has already been divided");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(MAX_ESTIMATED_POMODOROS);
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+  });
+});
+
