@@ -9,6 +9,7 @@ vi.mock("convex/server", () => ({
   httpActionGeneric: vi.fn((config: any) => config),
   internalQueryGeneric: vi.fn((config: any) => config),
   internalMutationGeneric: vi.fn((config: any) => config),
+  internalMutation: vi.fn((config: any) => config),
   internalActionGeneric: vi.fn((config: any) => config),
 }));
 
@@ -27,10 +28,11 @@ vi.mock("convex/values", () => ({
   },
 }));
 
-import { getProject } from "../../../convex/projects";
+import { getProject, updateProject } from "../../../convex/projects";
 
 type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
-const getProjectHandler = (getProject as unknown as { handler: Handler }).handler;
+const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+const getProjectHandler = handlerOf(getProject);
 
 type Doc = Record<string, any> & { _id: string; _creationTime: number };
 
@@ -212,5 +214,162 @@ describe("convex/projects.ts getProject auth, table scoping, and ownership", () 
     expect(result).toEqual(expected);
     expect(db.normalizeId).toHaveBeenCalledWith("projects", "proj_owner_001");
     expect(db.get).toHaveBeenCalledWith("proj_owner_001");
+  });
+});
+
+interface StoredProject {
+  _id: string;
+  ownerUserId?: string;
+  name: string;
+  description?: string;
+  color?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function createProjectCtx(
+  initialProjects: StoredProject[],
+  userId: string | null,
+) {
+  const store = new Map<string, StoredProject>(
+    initialProjects.map((project) => [project._id, { ...project }]),
+  );
+
+  const db = {
+    get: vi.fn(async (id: string) => {
+      const doc = store.get(id);
+      return doc ? { ...doc } : null;
+    }),
+    patch: vi.fn(async (id: string, patch: Record<string, unknown>) => {
+      const current = store.get(id);
+      if (!current) throw new Error(`Document ${id} not found`);
+      store.set(id, { ...current, ...patch });
+    }),
+  };
+
+  return {
+    ctx: {
+      auth: {
+        getUserIdentity: vi.fn(async () =>
+          userId ? { subject: userId } : null,
+        ),
+      },
+      db,
+    },
+    store,
+  };
+}
+
+describe("Convex projects.updateProject authorization", () => {
+  const victimProject: StoredProject = {
+    _id: "projects_1",
+    ownerUserId: "users_owner",
+    name: "Original Project",
+    description: "Owner description",
+    color: "#6366f1",
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+
+  it("rejects unauthenticated callers without modifying the project", async () => {
+    const { ctx, store } = createProjectCtx([victimProject], null);
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: victimProject._id,
+        name: "CANARY_MODIFIED_PROJECT",
+      }),
+    ).rejects.toThrow("Not authenticated");
+
+    expect(ctx.db.get).not.toHaveBeenCalled();
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(store.get(victimProject._id)).toEqual(victimProject);
+  });
+
+  it("rejects authenticated non-owners without modifying the project", async () => {
+    const { ctx, store } = createProjectCtx(
+      [victimProject],
+      "users_other_non_owner",
+    );
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: victimProject._id,
+        name: "CANARY_CROSS_TENANT_PROJECT",
+      }),
+    ).rejects.toThrow("Not authorized");
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(store.get(victimProject._id)).toEqual(victimProject);
+  });
+
+  it("rejects projects with missing or empty ownerUserId", async () => {
+    const missingOwner: StoredProject = {
+      ...victimProject,
+      _id: "projects_missing_owner",
+      ownerUserId: undefined,
+    };
+    const emptyOwner: StoredProject = {
+      ...victimProject,
+      _id: "projects_empty_owner",
+      ownerUserId: "",
+    };
+    const { ctx, store } = createProjectCtx(
+      [missingOwner, emptyOwner],
+      "users_owner",
+    );
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: missingOwner._id,
+        name: "Attempted takeover",
+      }),
+    ).rejects.toThrow("Not authorized");
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: emptyOwner._id,
+        name: "Attempted takeover",
+      }),
+    ).rejects.toThrow("Not authorized");
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(store.get(missingOwner._id)).toEqual(missingOwner);
+    expect(store.get(emptyOwner._id)).toEqual(emptyOwner);
+  });
+
+  it("throws Project not found when an authenticated user targets a nonexistent project", async () => {
+    const { ctx } = createProjectCtx([victimProject], "users_owner");
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: "projects_nonexistent",
+        name: "Updated",
+      }),
+    ).rejects.toThrow("Project not found");
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+  });
+
+  it("allows the authenticated project owner to update and returns the updated document", async () => {
+    const { ctx, store } = createProjectCtx([victimProject], "users_owner");
+
+    const updated = await handlerOf(updateProject)(ctx, {
+      projectId: victimProject._id,
+      name: "Renamed Project",
+      description: "Updated description",
+      color: "#10b981",
+    });
+
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+    expect(updated).toMatchObject({
+      _id: victimProject._id,
+      ownerUserId: "users_owner",
+      name: "Renamed Project",
+      description: "Updated description",
+      color: "#10b981",
+    });
+    expect(updated.updatedAt).toBeGreaterThanOrEqual(victimProject.updatedAt);
+    expect(store.get(victimProject._id)).toEqual(updated);
   });
 });
