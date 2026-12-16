@@ -25,7 +25,9 @@ describe("useTimer", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(timerStore.useTimerStore).mockImplementation(() => mockStore);
+    vi.mocked(timerStore.useTimerStore).mockImplementation(((
+      selector?: (state: typeof mockStore) => unknown,
+    ) => (selector ? selector(mockStore) : mockStore)) as any);
   });
 
   it("returns timer state from store", () => {
@@ -89,5 +91,10 @@ describe("useTimer", () => {
       result.current.setActiveTask(null);
     });
     expect(mockStore.setActiveTask).toHaveBeenCalledWith(null);
+  });
+
+  it("forwards an optional selector to useTimerStore", () => {
+    const { result } = renderHook(() => useTimer((s) => s.secondsLeft));
+    expect(result.current).toBe(1500);
   });
 });

@@ -35,8 +35,18 @@ describe("RootLayout", () => {
     return createRouter({ routeTree });
   };
 
+  const mockTimerStore = (state: {
+    status: string;
+    secondsLeft: number;
+    mode: string;
+  }) => {
+    (useTimerStore as any).mockImplementation((selector?: (s: any) => any) =>
+      selector ? selector(state) : state,
+    );
+  };
+
   it("renders nav with Timer, Projects, Tasks links", async () => {
-    (useTimerStore as any).mockReturnValue({
+    mockTimerStore({
       status: "idle",
       secondsLeft: 1500,
       mode: "focus",
@@ -59,7 +69,7 @@ describe("RootLayout", () => {
   });
 
   it("renders mini-timer bar when timer is running", async () => {
-    (useTimerStore as any).mockReturnValue({
+    mockTimerStore({
       status: "running",
       secondsLeft: 1200,
       mode: "focus",
@@ -74,7 +84,7 @@ describe("RootLayout", () => {
   });
 
   it("does not render mini-timer bar when timer is idle", async () => {
-    (useTimerStore as any).mockReturnValue({
+    mockTimerStore({
       status: "idle",
       secondsLeft: 1500,
       mode: "focus",

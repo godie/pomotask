@@ -3,12 +3,16 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TaskCard } from "@/components/tasks/TaskCard";
 
+const mockTimerState = {
+  activeTaskId: null as string | null,
+  setActiveTask: vi.fn(),
+  start: vi.fn(),
+};
+
 vi.mock("@/stores/timerStore", () => ({
-  useTimerStore: vi.fn(() => ({
-    activeTaskId: null,
-    setActiveTask: vi.fn(),
-    start: vi.fn(),
-  })),
+  useTimerStore: vi.fn((selector?: (state: typeof mockTimerState) => unknown) =>
+    selector ? selector(mockTimerState) : mockTimerState,
+  ),
 }));
 
 import { useTimerStore } from "@/stores/timerStore";
@@ -28,13 +32,21 @@ describe("TaskCard", () => {
   const mockOnDelete = vi.fn();
   const mockOnToggleComplete = vi.fn();
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(useTimerStore).mockImplementation(() => ({
+  const mockStoreWith = (overrides: Partial<typeof mockTimerState> = {}) => {
+    const state = {
       activeTaskId: null,
       setActiveTask: vi.fn(),
       start: vi.fn(),
-    }));
+      ...overrides,
+    };
+    vi.mocked(useTimerStore).mockImplementation(((
+      selector?: (s: typeof state) => unknown,
+    ) => (selector ? selector(state) : state)) as any);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockStoreWith();
   });
 
   it("renders task name", () => {
@@ -87,11 +99,7 @@ describe("TaskCard", () => {
   });
 
   it("does not render Start button when task is active", () => {
-    vi.mocked(useTimerStore).mockImplementation(() => ({
-      activeTaskId: "1",
-      setActiveTask: vi.fn(),
-      start: vi.fn(),
-    }));
+    mockStoreWith({ activeTaskId: "1" });
     render(
       <TaskCard
         task={mockTask}
@@ -135,11 +143,11 @@ describe("TaskCard", () => {
     const user = userEvent.setup();
     const mockSetActiveTask = vi.fn();
     const mockStart = vi.fn();
-    vi.mocked(useTimerStore).mockImplementation(() => ({
+    mockStoreWith({
       activeTaskId: null,
       setActiveTask: mockSetActiveTask,
       start: mockStart,
-    }));
+    });
     render(
       <TaskCard
         task={mockTask}

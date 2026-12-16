@@ -38,14 +38,26 @@ describe("Home Page (Index)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    (useTimerStore as any).mockReturnValue({
+    const state = {
       status: "idle",
       secondsLeft: 1500,
       mode: "focus",
+      focusSeconds: 1500,
+      shortBreakSeconds: 300,
+      longBreakSeconds: 900,
+      pomodorosUntilLongBreak: 4,
       activeTaskId: null,
       setActiveTask: vi.fn(),
+      setDurations: vi.fn(),
+      start: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      reset: vi.fn(),
       skip: vi.fn(),
-    });
+    };
+    (useTimerStore as any).mockImplementation((selector?: (s: any) => any) =>
+      selector ? selector(state) : state,
+    );
   });
 
   it("renders the task selector panel", () => {

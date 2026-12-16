@@ -4,15 +4,20 @@ import { createRouter, RouterProvider, createRootRoute, createRoute, Outlet, cre
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from 'react';
 
-vi.mock("@/stores/timerStore", () => ({
-  useTimerStore: vi.fn(() => ({
+vi.mock("@/stores/timerStore", () => {
+  const state = {
     status: "idle",
     secondsLeft: 1500,
     mode: "focus",
     activeTaskId: null,
     setActiveTask: vi.fn(),
-  })),
-}));
+  };
+  return {
+    useTimerStore: vi.fn((selector?: (s: typeof state) => unknown) =>
+      selector ? selector(state) : state,
+    ),
+  };
+});
 
 vi.mock("@/hooks/useTasks", () => ({
   useAllTasks: vi.fn(() => ({ data: [], isLoading: false })),

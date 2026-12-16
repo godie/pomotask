@@ -7,13 +7,18 @@ vi.mock("@/hooks/useTasks", () => ({
   useAllTasks: vi.fn(),
 }));
 
-vi.mock("@/stores/timerStore", () => ({
-  useTimerStore: vi.fn(() => ({
+vi.mock("@/stores/timerStore", () => {
+  const state = {
     activeTaskId: null,
     setActiveTask: vi.fn(),
     start: vi.fn(),
-  })),
-}));
+  };
+  return {
+    useTimerStore: vi.fn((selector?: (s: typeof state) => unknown) =>
+      selector ? selector(state) : state,
+    ),
+  };
+});
 
 const mockTasks: Task[] = [
   {
