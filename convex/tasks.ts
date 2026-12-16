@@ -266,6 +266,16 @@ export const getTask = query({
 
 // ─── Pomotask mutations & queries ───
 
+export const MAX_ESTIMATED_POMODOROS = 10;
+
+export function assertValidEstimatedPomodoros(value: number): void {
+  if (!Number.isInteger(value) || value < 1 || value > MAX_ESTIMATED_POMODOROS) {
+    throw new Error(
+      `estimatedPomodoros must be an integer between 1 and ${String(MAX_ESTIMATED_POMODOROS)}`,
+    );
+  }
+}
+
 export function canAccessTask(
   ownerUserId: string | undefined,
   userId: string,
@@ -299,6 +309,8 @@ export const createPomotaskTask = mutation({
     if (!project) throw new Error("Project not found");
     if (!isOwnedBy(project.ownerUserId, userId))
       throw new Error("Not authorized");
+
+    assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
     const now = Date.now();
     return await ctx.db.insert("tasks", {
@@ -340,7 +352,10 @@ export const updatePomotaskTask = mutation({
 
     const patch: Record<string, unknown> = {};
     if (args.title !== undefined) patch.title = args.title;
-    if (args.estimatedPomodoros !== undefined) patch.estimatedPomodoros = args.estimatedPomodoros;
+    if (args.estimatedPomodoros !== undefined) {
+      assertValidEstimatedPomodoros(args.estimatedPomodoros);
+      patch.estimatedPomodoros = args.estimatedPomodoros;
+    }
     if (args.realPomodoros !== undefined) patch.realPomodoros = args.realPomodoros;
     if (args.status !== undefined) patch.status = args.status;
     if (args.completedAt !== undefined)
@@ -383,7 +398,12 @@ export const splitPomotaskTask = mutation({
     if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
+    if (task.status === "divided") {
+      throw new Error("Task has already been divided");
+    }
+
     const total = task.estimatedPomodoros ?? 1;
+    assertValidEstimatedPomodoros(total);
     if (total <= 1) throw new Error("Only tasks with estimatedPomodoros > 1 can be split");
 
     // Mark parent as divided (ownerUserId remains immutable)
@@ -597,6 +617,9 @@ export const migrateUserTask = mutation({
     if (!project) throw new Error("Project not found");
     if (!isOwnedBy(project.ownerUserId, identity.subject))
       throw new Error("Not authorized");
+
+    assertValidEstimatedPomodoros(args.estimatedPomodoros);
+
     if (args.externalId !== undefined) {
       const existing = await ctx.db
         .query("tasks")
