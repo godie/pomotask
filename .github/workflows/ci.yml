@@ -28,10 +28,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Generate Convex types
-        run: npx convex codegen
-        env:
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          CONVEX_DEPLOYMENT: ${{ secrets.CONVEX_DEPLOYMENT }}
+        run: pnpm codegen
 
       - name: TypeScript type check
         run: pnpm typecheck
@@ -57,10 +54,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Generate Convex types
-        run: npx convex codegen
-        env:
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          CONVEX_DEPLOYMENT: ${{ secrets.CONVEX_DEPLOYMENT }}
+        run: pnpm codegen
 
       - name: Run tests
         run: pnpm test:run
