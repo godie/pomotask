@@ -1,22 +1,57 @@
 import { mutation, query } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { isOwnedBy, requireUserId } from "./lib/auth";
 
 export const addComment = mutation({
   args: {
     taskId: v.id("tasks"),
-    authorId: v.string(),
+    authorId: v.optional(v.string()),
     authorType: v.string(),
     type: v.string(),
     message: v.string(),
     parentCommentId: v.optional(v.id("taskComments")),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
+    if (!task || !isOwnedBy(task.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
+
+    if (args.parentCommentId !== undefined) {
+      const parentComment = await ctx.db.get(args.parentCommentId);
+      if (!parentComment || parentComment.taskId !== args.taskId) {
+        throw new Error("Not authorized");
+      }
+    }
+
+    let resolvedAuthorId: string;
+    if (args.authorType === "user") {
+      resolvedAuthorId = userId;
+    } else if (args.authorType === "agent") {
+      if (!args.authorId) {
+        throw new Error("Not authorized");
+      }
+      const normalizedAgentId: Id<"agents"> | null =
+        typeof ctx.db.normalizeId === "function"
+          ? ctx.db.normalizeId("agents", args.authorId)
+          : (args.authorId as Id<"agents">);
+      if (!normalizedAgentId) {
+        throw new Error("Not authorized");
+      }
+      const agent = await ctx.db.get(normalizedAgentId);
+      if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
+        throw new Error("Not authorized");
+      }
+      resolvedAuthorId = String(agent._id ?? normalizedAgentId);
+    } else {
+      throw new Error("Not authorized");
+    }
 
     const commentId = await ctx.db.insert("taskComments", {
       taskId: args.taskId,
-      authorId: args.authorId,
+      authorId: resolvedAuthorId,
       authorType: args.authorType,
       type: args.type,
       message: args.message,
@@ -33,6 +68,12 @@ export const listComments = query({
     taskId: v.id("tasks"),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const task = await ctx.db.get(args.taskId);
+    if (!task || !isOwnedBy(task.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
+
     const comments = await ctx.db
       .query("taskComments")
       .withIndex("by_task", (q) => q.eq("taskId", args.taskId))

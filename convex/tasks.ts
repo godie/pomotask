@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { isOwnedBy, requireUserId } from "./lib/auth";
 
 // ─── Agent-oriented mutations & queries (existing) ───
 
@@ -12,17 +13,22 @@ export const createTask = mutation({
     type: v.string(),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
+    if (!project || !isOwnedBy(project.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
 
     const taskId = await ctx.db.insert("tasks", {
       projectId: args.projectId,
-      ownerUserId: args.ownerUserId,  // undefined está bien
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ownerUserId: userId as any,
       title: args.title,
       description: args.description,
       type: args.type,
       status: "pending",
-      createdBy: args.ownerUserId,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      createdBy: userId as any,
       waitingForClarification: false,
       retryCount: 0,
       maxRetries: 3,
@@ -49,12 +55,28 @@ export const claimTask = mutation({
     type: v.string(),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    if (args.type === "pomotask") {
+      throw new Error("Not authorized");
+    }
+
+    const agent = await ctx.db.get(args.agentId);
+    if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
+
     const task = await ctx.db
       .query("tasks")
       .withIndex("by_status_type", (q) =>
         q.eq("status", "pending").eq("type", args.type),
       )
-      .filter((q) => q.eq(q.field("waitingForClarification"), false))
+      .filter((q) =>
+        q.and(
+          q.eq(q.field("waitingForClarification"), false),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          q.eq(q.field("ownerUserId"), userId as any),
+        ),
+      )
       .first();
 
     if (!task) return null;
@@ -77,6 +99,21 @@ export const reportProgress = mutation({
     level: v.union(v.literal("info"), v.literal("warn"), v.literal("error")),
   },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const [task, agent] = await Promise.all([
+      ctx.db.get(args.taskId),
+      ctx.db.get(args.agentId),
+    ]);
+    if (
+      !task ||
+      !agent ||
+      !isOwnedBy(task.ownerUserId, userId) ||
+      !isOwnedBy(agent.ownerUserId, userId) ||
+      task.claimedBy !== args.agentId
+    ) {
+      throw new Error("Not authorized");
+    }
+
     const now = Date.now();
     await ctx.db.insert("taskLogs", {
       taskId: args.taskId,
@@ -87,10 +124,7 @@ export const reportProgress = mutation({
     });
     // Refresh the activity timestamp so the watchdog measures time since the
     // last progress report, not since the original claim.
-    const task = await ctx.db.get(args.taskId);
-    if (task?.claimedBy === args.agentId) {
-      await ctx.db.patch(args.taskId, { startedAt: now });
-    }
+    await ctx.db.patch(args.taskId, { startedAt: now });
   },
 });
 
@@ -104,10 +138,19 @@ export const completeTask = mutation({
     resultPayload: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
-    if (task.claimedBy !== args.agentId) {
-      throw new Error("Agent not authorized for this task");
+    const userId = await requireUserId(ctx);
+    const [task, agent] = await Promise.all([
+      ctx.db.get(args.taskId),
+      ctx.db.get(args.agentId),
+    ]);
+    if (
+      !task ||
+      !agent ||
+      !isOwnedBy(task.ownerUserId, userId) ||
+      !isOwnedBy(agent.ownerUserId, userId) ||
+      task.claimedBy !== args.agentId
+    ) {
+      throw new Error("Not authorized");
     }
 
     await ctx.db.patch(args.taskId, {
@@ -136,10 +179,19 @@ export const failTask = mutation({
     reason: v.string(),
   },
   handler: async (ctx, args) => {
-    const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
-    if (task.claimedBy !== args.agentId) {
-      throw new Error("Agent not authorized for this task");
+    const userId = await requireUserId(ctx);
+    const [task, agent] = await Promise.all([
+      ctx.db.get(args.taskId),
+      ctx.db.get(args.agentId),
+    ]);
+    if (
+      !task ||
+      !agent ||
+      !isOwnedBy(task.ownerUserId, userId) ||
+      !isOwnedBy(agent.ownerUserId, userId) ||
+      task.claimedBy !== args.agentId
+    ) {
+      throw new Error("Not authorized");
     }
 
     await ctx.db.insert("taskLogs", {
@@ -165,9 +217,21 @@ export const failTask = mutation({
 export const listByProject = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !isOwnedBy(project.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
+
     const tasks = await ctx.db
       .query("tasks")
-      .filter((q) => q.eq(q.field("projectId"), args.projectId))
+      .filter((q) =>
+        q.and(
+          q.eq(q.field("projectId"), args.projectId),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          q.eq(q.field("ownerUserId"), userId as any),
+        ),
+      )
       .take(100);
     return tasks;
   },
@@ -176,8 +240,11 @@ export const listByProject = query({
 export const listByStatus = query({
   args: { status: v.string() },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const tasks = await ctx.db
       .query("tasks")
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId as any))
       .filter((q) => q.eq(q.field("status"), args.status))
       .take(100);
     return tasks;
@@ -187,7 +254,11 @@ export const listByStatus = query({
 export const getTask = query({
   args: { taskId: v.id("tasks") },
   handler: async (ctx, args) => {
+    const userId = await requireUserId(ctx);
     const task = await ctx.db.get(args.taskId);
+    if (!task || !isOwnedBy(task.ownerUserId, userId)) {
+      throw new Error("Not authorized");
+    }
     return task;
   },
 });
@@ -224,14 +295,6 @@ function dedupeNewestFirst<T extends { _id: string; _creationTime: number }>(
   return [...byId.values()]
     .sort((a, b) => b._creationTime - a._creationTime)
     .slice(0, 200);
-}
-
-async function requireUserId(ctx: {
-  auth: { getUserIdentity: () => Promise<{ subject: string } | null> };
-}): Promise<string> {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) throw new Error("Not authenticated");
-  return identity.subject;
 }
 
 /**
