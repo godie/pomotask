@@ -2,8 +2,7 @@ import { useEffect } from "react";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { Timer, Layers, ListTodo, Download } from "lucide-react";
 // import { TanStackRouterDevtools } from "@tanstack/router-devtools";
-import { useTimerStore } from "@/stores/timerStore";
-import { formatTime } from "@/lib/utils";
+import { HeaderMiniTimer } from "@/components/timer/HeaderMiniTimer";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
 import { NotFound } from "@/components/ui/NotFound";
 import { AuthNav } from "@/components/auth/AuthNav";
@@ -14,8 +13,6 @@ import { isConvexConfigured } from "@/lib/convex";
 import { setPomodoroDataSource } from "@/lib/pomodoroRecorder";
 
 export function RootLayout() {
-  const { status, secondsLeft, mode } = useTimerStore();
-  const isRunning = status === "running";
   const { isInstallable, install } = usePWAInstall();
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   useEffect(() => {
@@ -79,14 +76,7 @@ export function RootLayout() {
             </button>
           )}
 
-          {isRunning && (
-            <div className="hidden sm:flex items-center gap-3 bg-primary/10 border border-primary/30 px-4 py-1.5 rounded-full animate-pulse shadow-[0_0_10px_rgba(255,45,120,0.2)]">
-              <div className="w-2 h-2 rounded-full bg-primary" />
-              <span className="font-label text-xs font-bold text-primary">
-                {mode.toUpperCase()}: {formatTime(secondsLeft)}
-              </span>
-            </div>
-          )}
+          <HeaderMiniTimer />
         </div>
       </nav>
 

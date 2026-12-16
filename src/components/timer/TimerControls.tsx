@@ -1,9 +1,20 @@
+import { useShallow } from "zustand/react/shallow";
 import { useTimerStore } from "@/stores/timerStore";
 import { Play, Pause, RotateCcw, SkipForward } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function TimerControls() {
-  const { status, mode, start, pause, resume, reset, skip } = useTimerStore();
+  const { status, mode, start, pause, resume, reset, skip } = useTimerStore(
+    useShallow((s) => ({
+      status: s.status,
+      mode: s.mode,
+      start: s.start,
+      pause: s.pause,
+      resume: s.resume,
+      reset: s.reset,
+      skip: s.skip,
+    })),
+  );
 
   const isRunning = status === "running";
   const isPaused = status === "paused";

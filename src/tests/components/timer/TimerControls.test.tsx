@@ -30,9 +30,16 @@ describe("TimerControls", () => {
     ...overrides,
   });
 
+  const mockStore = (overrides = {}) => {
+    const state = createMockStore(overrides);
+    vi.mocked(useTimerStore).mockImplementation(((
+      selector?: (s: typeof state) => unknown,
+    ) => (selector ? selector(state) : state)) as any);
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useTimerStore).mockImplementation(() => createMockStore());
+    mockStore();
   });
 
   it("renders Start button when status is idle", () => {
@@ -41,17 +48,13 @@ describe("TimerControls", () => {
   });
 
   it("renders Pause button when status is running", () => {
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "running" }),
-    );
+    mockStore({ status: "running" });
     render(<TimerControls />);
     expect(screen.getByRole("button", { name: /pause/i })).toBeInTheDocument();
   });
 
   it("renders Resume button when status is paused", () => {
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "paused" }),
-    );
+    mockStore({ status: "paused" });
     render(<TimerControls />);
     expect(screen.getByRole("button", { name: /resume/i })).toBeInTheDocument();
   });
@@ -75,9 +78,7 @@ describe("TimerControls", () => {
 
   it("calls pause when Pause clicked while running", async () => {
     const user = userEvent.setup();
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "running" }),
-    );
+    mockStore({ status: "running" });
     render(<TimerControls />);
     await user.click(screen.getByRole("button", { name: /pause/i }));
     expect(mockPause).toHaveBeenCalled();
@@ -85,9 +86,7 @@ describe("TimerControls", () => {
 
   it("calls resume when Resume clicked while paused", async () => {
     const user = userEvent.setup();
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "paused" }),
-    );
+    mockStore({ status: "paused" });
     render(<TimerControls />);
     await user.click(screen.getByRole("button", { name: /resume/i }));
     expect(mockResume).toHaveBeenCalled();
@@ -108,24 +107,18 @@ describe("TimerControls", () => {
   });
 
   it("shows only one main action button at a time", () => {
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "idle" }),
-    );
+    mockStore({ status: "idle" });
     const { unmount } = render(<TimerControls />);
     expect(screen.getAllByRole("button").length).toBe(3);
 
     unmount();
 
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "running" }),
-    );
+    mockStore({ status: "running" });
     const { unmount: u2 } = render(<TimerControls />);
     expect(screen.getAllByRole("button").length).toBe(3);
     u2();
 
-    vi.mocked(useTimerStore).mockImplementation(() =>
-      createMockStore({ status: "paused" }),
-    );
+    mockStore({ status: "paused" });
     const { unmount: u3 } = render(<TimerControls />);
     expect(screen.getAllByRole("button").length).toBe(3);
     u3();

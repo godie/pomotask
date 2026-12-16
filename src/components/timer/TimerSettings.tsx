@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useTimerStore } from "@/stores/timerStore";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/Dialog";
 
@@ -10,7 +11,15 @@ export function TimerSettings() {
     longBreakSeconds,
     pomodorosUntilLongBreak,
     setDurations,
-  } = useTimerStore();
+  } = useTimerStore(
+    useShallow((s) => ({
+      focusSeconds: s.focusSeconds,
+      shortBreakSeconds: s.shortBreakSeconds,
+      longBreakSeconds: s.longBreakSeconds,
+      pomodorosUntilLongBreak: s.pomodorosUntilLongBreak,
+      setDurations: s.setDurations,
+    })),
+  );
   const [focus, setFocus] = useState(focusSeconds / 60);
   const [shortBreak, setShortBreak] = useState(shortBreakSeconds / 60);
   const [longBreak, setLongBreak] = useState(longBreakSeconds / 60);

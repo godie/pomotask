@@ -10,8 +10,9 @@ interface TaskCardProps {
 }
 
 export function TaskCard({ task, onDelete, onToggleComplete }: TaskCardProps) {
-  const { activeTaskId, setActiveTask, start } = useTimerStore();
-  const isActive = activeTaskId === task.id;
+  const isActive = useTimerStore((s) => s.activeTaskId === task.id);
+  const setActiveTask = useTimerStore((s) => s.setActiveTask);
+  const start = useTimerStore((s) => s.start);
   const isCompleted = task.status === "completed";
 
   const handleStart = () => {
