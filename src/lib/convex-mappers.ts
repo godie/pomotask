@@ -1,5 +1,6 @@
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { Task, Project, TaskStatus } from "@/types";
+import { sanitizeHexColor } from "@/lib/color";
 
 /**
  * Map a Convex task document to the Pomotask Task type.
@@ -27,7 +28,7 @@ export function mapConvexProjectToPomotask(doc: Doc<"projects">): Project {
   return {
     id: doc._id,
     name: doc.name,
-    color: doc.color ?? "#6366f1",
+    color: sanitizeHexColor(doc.color),
     description: doc.description,
     createdAt: doc.createdAt ?? 0,
     updatedAt: doc.updatedAt ?? 0,

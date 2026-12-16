@@ -138,4 +138,24 @@ describe("ProjectCard", () => {
       screen.getByRole("button", { name: /add task/i }),
     ).toBeInTheDocument();
   });
+
+  it("falls back to #6366f1 when project.color is invalid or contains CSS injection", () => {
+    const marker =
+      "#ff2d78, transparent), url(https://canary.invalid/css-marker.png), linear-gradient(90deg, #ff2d78";
+    const { container } = render(
+      <ProjectCard
+        project={{ ...mockProject, color: marker }}
+        onDelete={vi.fn()}
+        onEdit={vi.fn()}
+        onAddTask={vi.fn()}
+        taskCount={2}
+      />,
+    );
+
+    const indicator = screen.getByText("Active").previousElementSibling;
+    expect(indicator).toHaveStyle({ backgroundColor: "#6366f1" });
+    expect(container.innerHTML).not.toContain(
+      "https://canary.invalid/css-marker.png",
+    );
+  });
 });
