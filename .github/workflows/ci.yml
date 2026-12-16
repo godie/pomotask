@@ -85,18 +85,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Backend deploy ONLY on push to main. Without this guard, PR builds
-      # deployed their convex/ code to the production deployment (same
-      # CONVEX_DEPLOY_KEY target), overwriting prod until merge.
-      - name: Deploy Convex backend
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        run: npx convex deploy --cmd 'npx convex codegen && pnpm build'
-        env:
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
-
+      # PR builds only compile the frontend; the Convex deploy lives in its
+      # own environment-scoped job below, so no production key is in scope.
       - name: Build frontend only (PR preview, no backend deploy)
         if: github.event_name == 'pull_request'
         run: pnpm codegen && pnpm build
@@ -110,6 +100,34 @@ jobs:
           name: dist
           path: dist/
           retention-days: 1
+
+  # ─── 3b. DEPLOY CONVEX (push to main only, environment-scoped secrets) ──
+  deploy-convex:
+    name: Deploy Convex backend
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy Convex backend
+        run: npx convex deploy --cmd 'npx convex codegen && pnpm build'
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
 
   # ─── 4. DEPLOY PREVIEW (PRs) ─────────────────────────────────────
   deploy-preview:
@@ -149,7 +167,7 @@ jobs:
   deploy-production:
     name: Deploy Production
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [build, deploy-convex]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: read
