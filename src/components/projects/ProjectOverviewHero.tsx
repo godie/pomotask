@@ -1,4 +1,5 @@
 import type { Project } from "@/types";
+import { sanitizeHexColor } from "@/lib/color";
 import { Folder } from "lucide-react";
 
 interface ProjectOverviewHeroProps {
@@ -16,6 +17,7 @@ export function ProjectOverviewHero({
   totalEstimated,
   totalReal,
 }: ProjectOverviewHeroProps) {
+  const safeColor = sanitizeHexColor(project.color);
   const progress =
     totalEstimated > 0
       ? Math.min(100, Math.round((totalReal / totalEstimated) * 100))
@@ -26,7 +28,7 @@ export function ProjectOverviewHero({
       <div
         className="absolute inset-x-0 top-0 h-1 opacity-90"
         style={{
-          background: `linear-gradient(90deg, ${project.color}, transparent)`,
+          background: `linear-gradient(90deg, ${safeColor}, transparent)`,
         }}
         aria-hidden
       />
@@ -34,12 +36,12 @@ export function ProjectOverviewHero({
         <div
           className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center shrink-0 border"
           style={{
-            backgroundColor: `${project.color}18`,
-            borderColor: `${project.color}55`,
-            boxShadow: `0 0 24px ${project.color}33`,
+            backgroundColor: `${safeColor}18`,
+            borderColor: `${safeColor}55`,
+            boxShadow: `0 0 24px ${safeColor}33`,
           }}
         >
-          <Folder className="w-8 h-8 sm:w-10 sm:h-10" style={{ color: project.color }} />
+          <Folder className="w-8 h-8 sm:w-10 sm:h-10" style={{ color: safeColor }} />
         </div>
         <div className="flex-1 min-w-0">
           <h1 className="text-2xl sm:text-4xl font-headline font-bold text-on_surface tracking-tight break-words">
@@ -92,8 +94,8 @@ export function ProjectOverviewHero({
                   className="h-full rounded-full transition-all duration-500"
                   style={{
                     width: `${String(progress)}%`,
-                    backgroundColor: project.color,
-                    boxShadow: `0 0 12px ${project.color}88`,
+                    backgroundColor: safeColor,
+                    boxShadow: `0 0 12px ${safeColor}88`,
                   }}
                 />
               </div>

@@ -1,6 +1,7 @@
 import { convex } from "@/lib/convex";
 import { api } from "../../convex/_generated/api";
 import { db } from "@/db/schema";
+import { sanitizeHexColor } from "@/lib/color";
 import type { Id } from "../../convex/_generated/dataModel";
 
 export interface MigrationResult {
@@ -52,7 +53,7 @@ export async function migrateLocalDataToConvex(
         externalId: p.id,
         name: p.name,
         description: p.description,
-        color: p.color,
+        color: sanitizeHexColor(p.color),
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
       }),

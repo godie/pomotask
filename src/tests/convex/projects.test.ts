@@ -28,7 +28,12 @@ vi.mock("convex/values", () => ({
   },
 }));
 
-import { getProject, updateProject } from "../../../convex/projects";
+import {
+  createProject,
+  getProject,
+  migrateUserProject,
+  updateProject,
+} from "../../../convex/projects";
 
 type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
 const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
@@ -371,5 +376,157 @@ describe("Convex projects.updateProject authorization", () => {
     });
     expect(updated.updatedAt).toBeGreaterThanOrEqual(victimProject.updatedAt);
     expect(store.get(victimProject._id)).toEqual(updated);
+  });
+});
+
+describe("Convex projects strict hex color validation", () => {
+  const CSS_INJECTION_MARKER =
+    "#ff2d78, transparent), url(https://canary.invalid/css-marker.png), linear-gradient(90deg, #ff2d78";
+
+  const existingProject: StoredProject = {
+    _id: "projects_hex_1",
+    ownerUserId: "users_owner",
+    name: "Hex Project",
+    description: "Description",
+    color: "#6366f1",
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+
+  function createFullProjectCtx(
+    initialProjects: StoredProject[],
+    userId: string | null,
+  ) {
+    const { ctx, store } = createProjectCtx(initialProjects, userId);
+    let seq = 1;
+
+    const insert = vi.fn(async (_table: string, doc: Record<string, any>) => {
+      const id = `projects_inserted_${String(seq++)}`;
+      const record = { ...doc, _id: id } as StoredProject;
+      store.set(id, record);
+      return id;
+    });
+
+    const query = vi.fn(() => ({
+      filter: vi.fn(() => ({
+        first: vi.fn(async () => null),
+      })),
+    }));
+
+    return {
+      ctx: {
+        ...ctx,
+        db: {
+          ...ctx.db,
+          insert,
+          query,
+        },
+      },
+      store,
+    };
+  }
+
+  it("rejects non-hex and CSS injection marker colors in updateProject without patching", async () => {
+    const { ctx, store } = createProjectCtx([existingProject], "users_owner");
+
+    for (const invalidColor of [
+      CSS_INJECTION_MARKER,
+      "#fff",
+      "red",
+      "rgb(255, 0, 0)",
+      "6366f1",
+      "",
+    ]) {
+      await expect(
+        handlerOf(updateProject)(ctx, {
+          projectId: existingProject._id,
+          color: invalidColor,
+        }),
+      ).rejects.toThrow(/Invalid project color/i);
+    }
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(store.get(existingProject._id)?.color).toBe("#6366f1");
+  });
+
+  it("leaves color untouched in updateProject when args.color is undefined", async () => {
+    const { ctx } = createProjectCtx([existingProject], "users_owner");
+
+    const updated = await handlerOf(updateProject)(ctx, {
+      projectId: existingProject._id,
+      name: "Renamed Only",
+    });
+
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+    const patchArg = ctx.db.patch.mock.calls[0][1];
+    expect(patchArg).not.toHaveProperty("color");
+    expect(updated.color).toBe("#6366f1");
+  });
+
+  it("rejects invalid colors in createProject and defaults undefined to #6366f1", async () => {
+    const { ctx, store } = createFullProjectCtx([], "users_owner");
+
+    await expect(
+      handlerOf(createProject)(ctx, {
+        name: "Bad Color",
+        color: CSS_INJECTION_MARKER,
+      }),
+    ).rejects.toThrow(/Invalid project color/i);
+
+    await expect(
+      handlerOf(createProject)(ctx, {
+        name: "Short Hex",
+        color: "#abc",
+      }),
+    ).rejects.toThrow(/Invalid project color/i);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const defaultId = await handlerOf(createProject)(ctx, {
+      name: "Default Color",
+    });
+    expect(store.get(defaultId)?.color).toBe("#6366f1");
+
+    const validId = await handlerOf(createProject)(ctx, {
+      name: "Valid Color",
+      color: "#ff2d78",
+    });
+    expect(store.get(validId)?.color).toBe("#ff2d78");
+  });
+
+  it("rejects invalid colors in migrateUserProject and accepts valid or undefined colors", async () => {
+    const { ctx, store } = createFullProjectCtx([], "users_owner");
+
+    await expect(
+      handlerOf(migrateUserProject)(ctx, {
+        ownerUserId: "users_owner",
+        externalId: "ext-bad",
+        name: "Migrated Bad",
+        color: CSS_INJECTION_MARKER,
+        createdAt: 1000,
+        updatedAt: 1000,
+      }),
+    ).rejects.toThrow(/Invalid project color/i);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const defaultId = await handlerOf(migrateUserProject)(ctx, {
+      ownerUserId: "users_owner",
+      externalId: "ext-default",
+      name: "Migrated Default",
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    expect(store.get(defaultId)?.color).toBe("#6366f1");
+
+    const validId = await handlerOf(migrateUserProject)(ctx, {
+      ownerUserId: "users_owner",
+      externalId: "ext-valid",
+      name: "Migrated Valid",
+      color: "#10B981",
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    expect(store.get(validId)?.color).toBe("#10B981");
   });
 });
