@@ -2,6 +2,19 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { isOwnedBy } from "./lib/auth";
 
+const DEFAULT_PROJECT_COLOR = "#6366f1";
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function validateProjectColor(color: string | undefined): string {
+  if (color === undefined) return DEFAULT_PROJECT_COLOR;
+  if (!HEX_COLOR_RE.test(color)) {
+    throw new Error(
+      "Invalid project color: expected 6-digit hex color (e.g. #6366f1)",
+    );
+  }
+  return color;
+}
+
 /** List all projects owned by the authenticated user */
 export const listProjects = query({
   handler: async (ctx) => {
@@ -46,13 +59,14 @@ export const createProject = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
+    const color = validateProjectColor(args.color);
     const now = Date.now();
     return await ctx.db.insert("projects", {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       ownerUserId: identity.subject as any,
       name: args.name,
       description: args.description,
-      color: args.color ?? "#6366f1",
+      color,
       createdAt: now,
       updatedAt: now,
     });
@@ -84,7 +98,9 @@ export const updateProject = mutation({
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     if (args.name !== undefined) patch.name = args.name;
     if (args.description !== undefined) patch.description = args.description;
-    if (args.color !== undefined) patch.color = args.color;
+    if (args.color !== undefined) {
+      patch.color = validateProjectColor(args.color);
+    }
 
     await ctx.db.patch(args.projectId, patch);
     return await ctx.db.get(args.projectId);
@@ -136,6 +152,7 @@ export const migrateUserProject = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || identity.subject !== args.ownerUserId)
       throw new Error("Not authenticated");
+    const color = validateProjectColor(args.color);
     if (args.externalId !== undefined) {
       const existing = await ctx.db
         .query("projects")
@@ -153,7 +170,7 @@ export const migrateUserProject = mutation({
       externalId: args.externalId,
       name: args.name,
       description: args.description,
-      color: args.color ?? "#6366f1",
+      color,
       createdAt: args.createdAt,
       updatedAt: args.updatedAt,
     });

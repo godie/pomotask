@@ -613,6 +613,10 @@ export const migrateUserTask = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || identity.subject !== args.ownerUserId)
       throw new Error("Not authenticated");
+    const project = await ctx.db.get(args.projectId);
+    if (!project) throw new Error("Project not found");
+    if (!isOwnedBy(project.ownerUserId, identity.subject))
+      throw new Error("Not authorized");
 
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 

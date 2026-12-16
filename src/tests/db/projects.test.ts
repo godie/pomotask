@@ -116,6 +116,45 @@ describe("db/projects", () => {
         updateProject("nonexistent", { name: "Test" }),
       ).rejects.toThrow("Project with id nonexistent not found");
     });
+
+    it("sanitizes invalid color values on update without touching omitted color", async () => {
+      const updatedProject = {
+        id: "123",
+        name: "Updated",
+        color: "#6366f1",
+        createdAt: 1000,
+        updatedAt: 2000,
+      };
+      vi.mocked(db.projects.get).mockResolvedValue(updatedProject as any);
+
+      await updateProject("123", {
+        color:
+          "#ff2d78, transparent), url(https://canary.invalid/css-marker.png), linear-gradient(90deg, #ff2d78",
+      });
+
+      expect(db.projects.update).toHaveBeenCalledWith(
+        "123",
+        expect.objectContaining({
+          color: "#6366f1",
+          updatedAt: expect.any(Number),
+        }),
+      );
+    });
+  });
+
+  it("createProject sanitizes invalid color values to default #6366f1", async () => {
+    const result = await createProject({
+      name: "Unsafe Color Project",
+      color: "url(https://canary.invalid/css-marker.png)",
+    });
+
+    expect(db.projects.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Unsafe Color Project",
+        color: "#6366f1",
+      }),
+    );
+    expect(result.color).toBe("#6366f1");
   });
 
   it("deleteProject cascades to the project's tasks", async () => {

@@ -1,5 +1,6 @@
 import { db } from './schema'
 import type { Project } from '@/types'
+import { sanitizeHexColor } from '@/lib/color'
 
 export async function getAllProjects(): Promise<Project[]> {
   return db.projects.toArray()
@@ -13,6 +14,7 @@ export async function createProject(data: Omit<Project, 'id' | 'createdAt' | 'up
   const now = Date.now()
   const project: Project = {
     ...data,
+    color: sanitizeHexColor(data.color),
     id: crypto.randomUUID(),
     createdAt: now,
     updatedAt: now,
@@ -23,7 +25,11 @@ export async function createProject(data: Omit<Project, 'id' | 'createdAt' | 'up
 
 export async function updateProject(id: string, data: Partial<Project>): Promise<Project> {
   const now = Date.now()
-  await db.projects.update(id, { ...data, updatedAt: now })
+  const sanitizedData: Partial<Project> =
+    data.color !== undefined
+      ? { ...data, color: sanitizeHexColor(data.color) }
+      : data
+  await db.projects.update(id, { ...sanitizedData, updatedAt: now })
   const updated = await db.projects.get(id)
   if (!updated) throw new Error(`Project with id ${id} not found`)
   return updated

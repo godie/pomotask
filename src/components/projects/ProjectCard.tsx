@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { Project } from "@/types";
+import { sanitizeHexColor } from "@/lib/color";
 import { Folder, Trash2, Edit, Plus } from "lucide-react";
 
 interface ProjectCardProps {
@@ -17,6 +18,8 @@ export function ProjectCard({
   onAddTask,
   taskCount,
 }: ProjectCardProps) {
+  const safeColor = sanitizeHexColor(project.color);
+
   return (
     <div className="bg-surface_container border border-outline/10 p-5 sm:p-6 rounded-2xl shadow-xl transition-all duration-300 hover:border-secondary/40 hover:shadow-secondary/5 group relative">
       <div className="flex justify-between items-start mb-6">
@@ -25,11 +28,11 @@ export function ProjectCard({
           params={{ projectId: project.id }}
           className="w-12 h-12 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110"
           style={{
-            backgroundColor: `${project.color}20`,
-            border: `1px solid ${project.color}40`,
+            backgroundColor: `${safeColor}20`,
+            border: `1px solid ${safeColor}40`,
           }}
         >
-          <Folder size={24} style={{ color: project.color }} />
+          <Folder size={24} style={{ color: safeColor }} />
         </Link>
         <div className="flex gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
           <button
@@ -89,7 +92,7 @@ export function ProjectCard({
         <div className="flex items-center gap-1.5">
           <span
             className="w-1.5 h-1.5 rounded-full"
-            style={{ backgroundColor: project.color }}
+            style={{ backgroundColor: safeColor }}
           />
           <span>Active</span>
         </div>
