@@ -200,4 +200,23 @@ describe("useProjects Convex skip and active query gating", () => {
     expect(result.current.data?.id).toBe("proj-99");
     expect(result.current.data?.name).toBe("Deep Work");
   });
+
+  it("returns Project not found error when getProject returns null in Convex mode", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue(null);
+    const { result } = renderHook(() => useProject("proj-unauthorized"), {
+      wrapper: createWrapper(),
+    });
+    expect(useConvexQuery).toHaveBeenCalledWith(api.projects.getProject, {
+      projectId: "proj-unauthorized",
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isSuccess).toBe(false);
+    expect(result.current.isError).toBe(true);
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.error?.message).toBe("Project not found");
+  });
 });

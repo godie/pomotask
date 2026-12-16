@@ -28,10 +28,194 @@ vi.mock("convex/values", () => ({
   },
 }));
 
-import { updateProject } from "../../../convex/projects";
+import { getProject, updateProject } from "../../../convex/projects";
 
 type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
 const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+const getProjectHandler = handlerOf(getProject);
+
+type Doc = Record<string, any> & { _id: string; _creationTime: number };
+
+function createMultiTableDb() {
+  let seq = 1;
+  const tables = new Map<string, Map<string, Doc>>();
+  const idToTable = new Map<string, string>();
+
+  function getTable(name: string) {
+    let table = tables.get(name);
+    if (!table) {
+      table = new Map<string, Doc>();
+      tables.set(name, table);
+    }
+    return table;
+  }
+
+  const get = vi.fn(async (id: string) => {
+    const tableName = idToTable.get(id);
+    if (!tableName) return null;
+    const doc = getTable(tableName).get(id);
+    return doc ? { ...doc } : null;
+  });
+
+  const normalizeId = vi.fn((tableName: string, id: string) => {
+    return idToTable.get(id) === tableName ? id : null;
+  });
+
+  return {
+    insert: (tableName: string, id: string, doc: Record<string, any>) => {
+      const record: Doc = { ...doc, _id: id, _creationTime: Date.now() + seq++ };
+      getTable(tableName).set(id, record);
+      idToTable.set(id, tableName);
+      return record;
+    },
+    get,
+    normalizeId,
+  };
+}
+
+function makeCtx(db: ReturnType<typeof createMultiTableDb>, subject: string | null) {
+  return {
+    auth: {
+      getUserIdentity: vi.fn(async () => (subject ? { subject } : null)),
+    },
+    db,
+  };
+}
+
+describe("convex/projects.ts getProject auth, table scoping, and ownership", () => {
+  it("returns null for unauthenticated callers requesting a project ID", async () => {
+    const db = createMultiTableDb();
+    db.insert("projects", "proj_victim_canary_001", {
+      ownerUserId: "user_victim_canary_001",
+      name: "Victim Project",
+      color: "#6366f1",
+    });
+
+    const ctx = makeCtx(db, null);
+    const result = await getProjectHandler(ctx, {
+      projectId: "proj_victim_canary_001",
+    });
+
+    expect(result).toBeNull();
+    expect(db.get).not.toHaveBeenCalled();
+  });
+
+  it("returns null for unauthenticated callers requesting a cross-table users ID", async () => {
+    const db = createMultiTableDb();
+    db.insert("users", "user_victim_canary_001", {
+      email: "victim@example.com",
+      name: "Victim User",
+    });
+
+    const ctx = makeCtx(db, null);
+    const result = await getProjectHandler(ctx, {
+      projectId: "user_victim_canary_001",
+    });
+
+    expect(result).toBeNull();
+    expect(db.get).not.toHaveBeenCalled();
+  });
+
+  it("returns null for authenticated non-owners requesting another user's project", async () => {
+    const db = createMultiTableDb();
+    db.insert("projects", "proj_victim_canary_001", {
+      ownerUserId: "user_victim_canary_001",
+      name: "Victim Project",
+      color: "#6366f1",
+    });
+
+    const ctx = makeCtx(db, "user_other_canary_002");
+    const result = await getProjectHandler(ctx, {
+      projectId: "proj_victim_canary_001",
+    });
+
+    expect(result).toBeNull();
+    expect(db.normalizeId).toHaveBeenCalledWith(
+      "projects",
+      "proj_victim_canary_001",
+    );
+  });
+
+  it("returns null for authenticated callers requesting cross-table IDs (users, tasks)", async () => {
+    const db = createMultiTableDb();
+    db.insert("users", "user_victim_canary_001", {
+      email: "victim@example.com",
+      name: "Victim User",
+    });
+    db.insert("tasks", "task_victim_canary_001", {
+      ownerUserId: "user_victim_canary_001",
+      title: "Private Task",
+    });
+
+    const ctx = makeCtx(db, "user_victim_canary_001");
+
+    const userResult = await getProjectHandler(ctx, {
+      projectId: "user_victim_canary_001",
+    });
+    const taskResult = await getProjectHandler(ctx, {
+      projectId: "task_victim_canary_001",
+    });
+
+    expect(userResult).toBeNull();
+    expect(taskResult).toBeNull();
+    expect(db.normalizeId).toHaveBeenCalledWith(
+      "projects",
+      "user_victim_canary_001",
+    );
+    expect(db.normalizeId).toHaveBeenCalledWith(
+      "projects",
+      "task_victim_canary_001",
+    );
+    expect(db.get).not.toHaveBeenCalled();
+  });
+
+  it("returns null for malformed, empty, 'skip', or nonexistent project IDs", async () => {
+    const db = createMultiTableDb();
+    const ctx = makeCtx(db, "user_owner_001");
+
+    for (const badId of ["", "skip", "not-a-valid-id", "proj_missing_999"]) {
+      const result = await getProjectHandler(ctx, { projectId: badId });
+      expect(result).toBeNull();
+    }
+    expect(db.get).not.toHaveBeenCalled();
+  });
+
+  it("denies access by default to legacy projects without ownerUserId", async () => {
+    const db = createMultiTableDb();
+    db.insert("projects", "proj_legacy_001", {
+      name: "Legacy Ownerless Project",
+      color: "#6366f1",
+    });
+
+    const ctx = makeCtx(db, "user_any_001");
+    const result = await getProjectHandler(ctx, {
+      projectId: "proj_legacy_001",
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it("returns the project document for the authenticated owning user", async () => {
+    const db = createMultiTableDb();
+    const expected = db.insert("projects", "proj_owner_001", {
+      ownerUserId: "user_owner_001",
+      name: "Owner Project",
+      description: "My private project",
+      color: "#ff2d78",
+      createdAt: 1000,
+      updatedAt: 2000,
+    });
+
+    const ctx = makeCtx(db, "user_owner_001");
+    const result = await getProjectHandler(ctx, {
+      projectId: "proj_owner_001",
+    });
+
+    expect(result).toEqual(expected);
+    expect(db.normalizeId).toHaveBeenCalledWith("projects", "proj_owner_001");
+    expect(db.get).toHaveBeenCalledWith("proj_owner_001");
+  });
+});
 
 interface StoredProject {
   _id: string;
