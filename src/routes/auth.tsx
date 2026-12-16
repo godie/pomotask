@@ -5,6 +5,7 @@ import { useConvexAuth } from "convex/react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { LogIn, UserPlus, Loader2 } from "lucide-react";
 import { isConvexConfigured } from "@/lib/convex";
+import { authErrorMessage } from "@/lib/authError";
 
 type Flow = "signIn" | "signUp";
 
@@ -57,8 +58,7 @@ function AuthPage() {
     try {
       await signIn("google", { redirectTo: "/" });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
+      setError(authErrorMessage(err, flow));
       setGoogleSubmitting(false);
     }
   };
@@ -79,8 +79,7 @@ function AuthPage() {
       // reports isAuthenticated: true.
       void navigate({ to: "/" });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
+      setError(authErrorMessage(err, flow));
     } finally {
       setSubmitting(false);
     }
