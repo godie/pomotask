@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useQuery as useConvexQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { getAllFocusSessions } from "@/db/sessions";
 import { useDataSource } from "@/hooks/useDataSource";
+import { useConvexQueryWhenActive } from "@/hooks/useConvexQueryWhenActive";
 import { queryKeys } from "@/lib/queryKeys";
 import {
   computeFocusStreakDays,
@@ -19,9 +19,9 @@ export function useFocusStats() {
     queryFn: getAllFocusSessions,
     enabled: source !== "convex",
   });
-  const convexSessions = useConvexQuery(
+  const convexSessions = useConvexQueryWhenActive(
     api.tasks.listFocusSessions,
-    source === "convex" ? {} : "skip",
+    {},
   );
 
   const sessions: PomodoroSession[] = useMemo(() => {

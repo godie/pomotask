@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
+import { useConvexAuth, useQuery as useConvexQuery } from "convex/react";
+import { api } from "../../../convex/_generated/api";
 import { useProjects, useProject, useUpdateProject } from "@/hooks/useProjects";
 import * as dbProjects from "@/db/projects";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -88,5 +90,114 @@ describe("useUpdateProject hook", () => {
     expect(dbProjects.updateProject).toHaveBeenCalledWith("123", {
       name: "Updated",
     });
+  });
+});
+
+describe("useProjects Convex skip and active query gating", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: false,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue(undefined);
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useProjects in Dexie mode", () => {
+    vi.mocked(dbProjects.getAllProjects).mockResolvedValue([]);
+    renderHook(() => useProjects(), { wrapper: createWrapper() });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.projects.listProjects,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useProjects while auth is loading", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: true,
+      isAuthenticated: false,
+    });
+    vi.mocked(dbProjects.getAllProjects).mockResolvedValue([]);
+    renderHook(() => useProjects(), { wrapper: createWrapper() });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.projects.listProjects,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' to Convex useQuery for useProject in Dexie mode", () => {
+    vi.mocked(dbProjects.getProjectById).mockResolvedValue(undefined);
+    renderHook(() => useProject("proj-1"), { wrapper: createWrapper() });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.projects.getProject,
+      "skip",
+    );
+  });
+
+  it("passes literal 'skip' for useProject(undefined) in Convex mode and stays idle", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    const { result } = renderHook(() => useProject(undefined), {
+      wrapper: createWrapper(),
+    });
+    expect(useConvexQuery).toHaveBeenCalledWith(
+      api.projects.getProject,
+      "skip",
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("passes {} for useProjects in Convex mode and maps Convex documents", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue([
+      {
+        _id: "proj-1",
+        _creationTime: 1000,
+        name: "Cloud Project",
+        color: "#ff2d78",
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    ]);
+    const { result } = renderHook(() => useProjects(), {
+      wrapper: createWrapper(),
+    });
+    expect(useConvexQuery).toHaveBeenCalledWith(api.projects.listProjects, {});
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isSuccess).toBe(true);
+    expect(result.current.data).toHaveLength(1);
+    expect(result.current.data?.[0]?.name).toBe("Cloud Project");
+  });
+
+  it("passes { projectId } for useProject in Convex mode", () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    vi.mocked(useConvexQuery).mockReturnValue({
+      _id: "proj-99",
+      _creationTime: 1500,
+      name: "Deep Work",
+      color: "#6366f1",
+      createdAt: 1500,
+      updatedAt: 1500,
+    });
+    const { result } = renderHook(() => useProject("proj-99"), {
+      wrapper: createWrapper(),
+    });
+    expect(useConvexQuery).toHaveBeenCalledWith(api.projects.getProject, {
+      projectId: "proj-99",
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data?.id).toBe("proj-99");
+    expect(result.current.data?.name).toBe("Deep Work");
   });
 });
