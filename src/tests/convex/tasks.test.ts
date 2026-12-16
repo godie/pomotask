@@ -529,6 +529,7 @@ describe("migration dedupe by externalId", () => {
         getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
       },
       db: {
+        get: vi.fn(async () => ({ _id: "p1", ownerUserId: "user-1" })),
         query: vi.fn(() => ({
           filter: vi.fn(() => ({
             first: vi.fn(async () => existing),
@@ -996,5 +997,147 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
       handlerOf(deletePomotaskTask)(bobCtx, { taskId: "task_legacy_2" }),
     ).rejects.toThrow("Not authorized");
     expect(await db.get("task_legacy_2")).not.toBeNull();
+  });
+
+  describe("migrateUserTask project ownership checks", () => {
+    it("allows same-owner migration and rejects cross-tenant projectId without inserting", async () => {
+      const db = createMemoryDb();
+      db.seed("projects", "proj_alice_1", {
+        ownerUserId: "user_alice",
+        name: "Alice Project",
+      });
+      db.seed("projects", "proj_bob_1", {
+        ownerUserId: "user_bob",
+        name: "Bob Project",
+      });
+
+      const bobCtx = makeCtx(db, "user_bob");
+
+      // 1) Control call into proj_bob_1 must succeed
+      const insertedId = await handlerOf(migrateUserTask)(bobCtx, {
+        projectId: "proj_bob_1",
+        ownerUserId: "user_bob",
+        title: "Bob Legit Task",
+        estimatedPomodoros: 2,
+        realPomodoros: 0,
+        status: "pending",
+        createdAt: 1700000000000,
+      });
+      const insertedTask = await db.get(insertedId);
+      expect(insertedTask).toMatchObject({
+        projectId: "proj_bob_1",
+        ownerUserId: "user_bob",
+        title: "Bob Legit Task",
+      });
+
+      // 2) Cross-tenant call into proj_alice_1 must throw "Not authorized" without inserting
+      await expect(
+        handlerOf(migrateUserTask)(bobCtx, {
+          projectId: "proj_alice_1",
+          ownerUserId: "user_bob",
+          title: "CANARY_INJECTED_TASK",
+          estimatedPomodoros: 1,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1700000000000,
+        }),
+      ).rejects.toThrow("Not authorized");
+
+      const allTasks = await db.query("tasks").collect();
+      expect(allTasks.map((t: any) => t.title)).toEqual(["Bob Legit Task"]);
+    });
+
+    it("throws Project not found for missing projectId before querying tasks", async () => {
+      const querySpy = vi.fn();
+      const insertSpy = vi.fn();
+      const ctx = {
+        auth: {
+          getUserIdentity: vi.fn(async () => ({ subject: "user_bob" })),
+        },
+        db: {
+          get: vi.fn(async () => null),
+          query: querySpy,
+          insert: insertSpy,
+        },
+      };
+
+      await expect(
+        handlerOf(migrateUserTask)(ctx, {
+          projectId: "proj_missing",
+          ownerUserId: "user_bob",
+          externalId: "ext-1",
+          title: "Orphan Task",
+          estimatedPomodoros: 1,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1700000000000,
+        }),
+      ).rejects.toThrow("Project not found");
+
+      expect(querySpy).not.toHaveBeenCalled();
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it("throws Not authorized for cross-tenant or ownerless project before querying tasks", async () => {
+      const querySpy = vi.fn();
+      const insertSpy = vi.fn();
+
+      const crossTenantCtx = {
+        auth: {
+          getUserIdentity: vi.fn(async () => ({ subject: "user_bob" })),
+        },
+        db: {
+          get: vi.fn(async () => ({
+            _id: "proj_alice_1",
+            ownerUserId: "user_alice",
+          })),
+          query: querySpy,
+          insert: insertSpy,
+        },
+      };
+
+      await expect(
+        handlerOf(migrateUserTask)(crossTenantCtx, {
+          projectId: "proj_alice_1",
+          ownerUserId: "user_bob",
+          externalId: "ext-1",
+          title: "CANARY_INJECTED_TASK",
+          estimatedPomodoros: 1,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1700000000000,
+        }),
+      ).rejects.toThrow("Not authorized");
+
+      const ownerlessProjectCtx = {
+        auth: {
+          getUserIdentity: vi.fn(async () => ({ subject: "user_bob" })),
+        },
+        db: {
+          get: vi.fn(async () => ({
+            _id: "proj_ownerless",
+            ownerUserId: undefined,
+          })),
+          query: querySpy,
+          insert: insertSpy,
+        },
+      };
+
+      await expect(
+        handlerOf(migrateUserTask)(ownerlessProjectCtx, {
+          projectId: "proj_ownerless",
+          ownerUserId: "user_bob",
+          externalId: "ext-2",
+          title: "CANARY_OWNERLESS_PROJECT",
+          estimatedPomodoros: 1,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1700000000000,
+        }),
+      ).rejects.toThrow("Not authorized");
+
+      expect(querySpy).not.toHaveBeenCalled();
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
   });
 });
