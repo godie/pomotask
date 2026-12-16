@@ -1,4 +1,5 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { isOwnedBy, requireUserId } from "./lib/auth";
 
@@ -269,9 +270,7 @@ export function canAccessTask(
   ownerUserId: string | undefined,
   userId: string,
 ): boolean {
-  // shortcut: ownerless legacy tasks stay accessible to any authenticated user
-  // until a backfill sets ownerUserId; upgrade: backfill + drop the !ownerUserId branch.
-  return !ownerUserId || String(ownerUserId) === String(userId);
+  return isOwnedBy(ownerUserId, userId);
 }
 
 export function canAccessPomotaskTask(
@@ -281,20 +280,6 @@ export function canAccessPomotaskTask(
   return (
     !!task && task.type === "pomotask" && canAccessTask(task.ownerUserId, userId)
   );
-}
-
-function dedupeNewestFirst<T extends { _id: string; _creationTime: number }>(
-  ...lists: T[][]
-): T[] {
-  const byId = new Map<string, T>();
-  for (const list of lists) {
-    for (const doc of list) {
-      if (!byId.has(doc._id)) byId.set(doc._id, doc);
-    }
-  }
-  return [...byId.values()]
-    .sort((a, b) => b._creationTime - a._creationTime)
-    .slice(0, 200);
 }
 
 /**
@@ -312,10 +297,7 @@ export const createPomotaskTask = mutation({
     const userId = await requireUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
-    if (
-      project.ownerUserId &&
-      String(project.ownerUserId) !== String(userId)
-    )
+    if (!isOwnedBy(project.ownerUserId, userId))
       throw new Error("Not authorized");
 
     const now = Date.now();
@@ -357,8 +339,6 @@ export const updatePomotaskTask = mutation({
       throw new Error("Not authorized");
 
     const patch: Record<string, unknown> = {};
-    // shortcut: ownerless tasks are claimed by first modifier; upgrade: backfill migration + drop !ownerUserId branch in canAccessTask.
-    if (!task.ownerUserId) patch.ownerUserId = userId;
     if (args.title !== undefined) patch.title = args.title;
     if (args.estimatedPomodoros !== undefined) patch.estimatedPomodoros = args.estimatedPomodoros;
     if (args.realPomodoros !== undefined) patch.realPomodoros = args.realPomodoros;
@@ -406,12 +386,9 @@ export const splitPomotaskTask = mutation({
     const total = task.estimatedPomodoros ?? 1;
     if (total <= 1) throw new Error("Only tasks with estimatedPomodoros > 1 can be split");
 
-    // Mark parent as divided
-    // shortcut: ownerless tasks are claimed by first modifier; upgrade: backfill migration + drop !ownerUserId branch in canAccessTask.
+    // Mark parent as divided (ownerUserId remains immutable)
     await ctx.db.patch(args.taskId, {
       status: "divided",
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ownerUserId: (task.ownerUserId ?? userId) as any,
     });
 
     // Create subtasks
@@ -420,8 +397,7 @@ export const splitPomotaskTask = mutation({
     for (let i = 0; i < total; i++) {
       const id = await ctx.db.insert("tasks", {
         projectId: task.projectId,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ownerUserId: (task.ownerUserId ?? userId) as any,
+        ownerUserId: task.ownerUserId,
         title: `${task.title} (${i + 1}/${total})`,
         type: "pomotask",
         status: "pending",
@@ -445,24 +421,13 @@ export const listAllPomotaskTasks = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
-    const owned = await ctx.db
+    return await ctx.db
       .query("tasks")
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
       .filter((q) => q.eq(q.field("type"), "pomotask"))
       .order("desc")
       .take(200);
-    const legacy = await ctx.db
-      .query("tasks")
-      .filter((q) =>
-        q.and(
-          q.eq(q.field("type"), "pomotask"),
-          q.eq(q.field("ownerUserId"), undefined),
-        ),
-      )
-      .order("desc")
-      .take(200);
-    return dedupeNewestFirst(owned, legacy);
   },
 });
 
@@ -474,7 +439,7 @@ export const listPomotaskTasksByProject = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
     // Compare against the stored projectId field (string-comparable IDs)
-    const owned = await ctx.db
+    return await ctx.db
       .query("tasks")
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
@@ -486,18 +451,6 @@ export const listPomotaskTasksByProject = query({
       )
       .order("desc")
       .take(200);
-    const legacy = await ctx.db
-      .query("tasks")
-      .filter((q) =>
-        q.and(
-          q.eq(q.field("projectId"), args.projectId),
-          q.eq(q.field("type"), "pomotask"),
-          q.eq(q.field("ownerUserId"), undefined),
-        ),
-      )
-      .order("desc")
-      .take(200);
-    return dedupeNewestFirst(owned, legacy);
   },
 });
 
@@ -531,16 +484,15 @@ export const completePomotaskPomodoro = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const now = Date.now();
-    let ownerUserId = userId as any;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ownerUserId = userId as any;
     if (args.taskId !== undefined) {
       const task = await ctx.db.get(args.taskId);
       if (!task) throw new Error("Task not found");
       if (!canAccessPomotaskTask(task, userId))
         throw new Error("Not authorized");
-      ownerUserId = (task.ownerUserId ?? userId) as any;
       await ctx.db.patch(args.taskId, {
         realPomodoros: (task.realPomodoros ?? 0) + 1,
-        ownerUserId,
         updatedAt: now,
       });
     }
@@ -572,6 +524,52 @@ export const listFocusSessions = query({
 });
 
 // ─── Migration mutations ───
+
+/**
+ * Idempotent internal backfill that populates missing `task.ownerUserId`
+ * from each task's parent project (`project.ownerUserId`).
+ * Rows whose parent project is missing or lacks `ownerUserId` are skipped
+ * and returned in `skippedTaskIds`.
+ */
+export const backfillTaskOwners = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const ownerlessTasks = await ctx.db
+      .query("tasks")
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", undefined))
+      .collect();
+
+    const projectCache = new Map<string, Doc<"projects"> | null>();
+    let updated = 0;
+    const skippedTaskIds: string[] = [];
+
+    for (const task of ownerlessTasks) {
+      const projectKey = String(task.projectId);
+      let project: Doc<"projects"> | null;
+      if (projectCache.has(projectKey)) {
+        project = projectCache.get(projectKey) ?? null;
+      } else {
+        project = await ctx.db.get(task.projectId);
+        projectCache.set(projectKey, project);
+      }
+
+      if (!project || !project.ownerUserId) {
+        skippedTaskIds.push(String(task._id));
+        continue;
+      }
+
+      await ctx.db.patch(task._id, { ownerUserId: project.ownerUserId });
+      updated += 1;
+    }
+
+    return {
+      scanned: ownerlessTasks.length,
+      updated,
+      skipped: skippedTaskIds.length,
+      skippedTaskIds,
+    };
+  },
+});
 
 /**
  * Insert a task during Dexie→Convex migration.

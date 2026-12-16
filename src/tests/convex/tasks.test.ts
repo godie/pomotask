@@ -215,10 +215,15 @@ import {
   canAccessTask,
   canAccessPomotaskTask,
   updatePomotaskTask,
+  deletePomotaskTask,
+  splitPomotaskTask,
   completePomotaskPomodoro,
   reportProgress,
   migrateUserTask,
   listAllPomotaskTasks,
+  listPomotaskTasksByProject,
+  getPomotaskTask,
+  backfillTaskOwners,
 } from "../../../convex/tasks";
 import { migrateUserProject } from "../../../convex/projects";
 import { resetStuckTasks } from "../../../convex/watchdog";
@@ -230,8 +235,10 @@ describe("canAccessTask", () => {
   it("denies a different user", () => {
     expect(canAccessTask("user-1", "user-2")).toBe(false);
   });
-  it("allows legacy ownerless tasks for any authenticated user", () => {
-    expect(canAccessTask(undefined, "user-1")).toBe(true);
+  it("denies ownerless tasks (fail-closed)", () => {
+    expect(canAccessTask(undefined, "user-1")).toBe(false);
+    expect(canAccessTask(undefined, "user_bob")).toBe(false);
+    expect(canAccessTask("", "user-1")).toBe(false);
   });
 });
 
@@ -241,8 +248,9 @@ describe("canAccessPomotaskTask", () => {
       canAccessPomotaskTask({ type: "pomotask", ownerUserId: "user-1" }, "user-1"),
     ).toBe(true);
   });
-  it("allows a legacy ownerless pomotask for any authenticated user", () => {
-    expect(canAccessPomotaskTask({ type: "pomotask" }, "user-1")).toBe(true);
+  it("denies an ownerless pomotask (fail-closed)", () => {
+    expect(canAccessPomotaskTask({ type: "pomotask" }, "user-1")).toBe(false);
+    expect(canAccessPomotaskTask({ type: "pomotask" }, "user_bob")).toBe(false);
   });
   it("denies a pomotask owned by a different user", () => {
     expect(
@@ -278,6 +286,7 @@ describe("pomotask handler guards", () => {
         get: vi.fn(async () => task),
         patch: vi.fn(async () => undefined),
         insert: vi.fn(async () => "session-1"),
+        delete: vi.fn(async () => undefined),
       },
     };
   }
@@ -304,15 +313,66 @@ describe("pomotask handler guards", () => {
     expect(ctx.db.patch).not.toHaveBeenCalled();
   });
 
-  it("updatePomotaskTask claims an ownerless pomotask for the caller", async () => {
+  it("updatePomotaskTask rejects an ownerless pomotask without claiming ownership", async () => {
     const ctx = mockCtx({ type: "pomotask", status: "pending" });
+    await expect(
+      handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "t1",
+        status: "in_progress",
+      }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+  });
+
+  it("updatePomotaskTask updates an owned pomotask without patching ownerUserId", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      ownerUserId: "user-1",
+      status: "pending",
+    });
     await handlerOf(updatePomotaskTask)(ctx, {
       taskId: "t1",
       status: "in_progress",
     });
-    expect(ctx.db.patch).toHaveBeenCalledWith(
-      "t1",
-      expect.objectContaining({ ownerUserId: "user-1", status: "in_progress" }),
+    expect(ctx.db.patch).toHaveBeenCalledWith("t1", { status: "in_progress" });
+  });
+
+  it("deletePomotaskTask rejects an ownerless pomotask without deleting", async () => {
+    const ctx = mockCtx({ type: "pomotask", status: "pending" });
+    await expect(
+      handlerOf(deletePomotaskTask)(ctx, { taskId: "t1" }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+  });
+
+  it("splitPomotaskTask rejects an ownerless pomotask without mutating", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 3,
+    });
+    await expect(
+      handlerOf(splitPomotaskTask)(ctx, { taskId: "t1" }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("splitPomotaskTask keeps parent ownerUserId immutable and assigns task owner to subtasks", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      projectId: "proj-1",
+      ownerUserId: "user-1",
+      title: "Big task",
+      status: "pending",
+      estimatedPomodoros: 2,
+    });
+    await handlerOf(splitPomotaskTask)(ctx, { taskId: "t1" });
+    expect(ctx.db.patch).toHaveBeenCalledWith("t1", { status: "divided" });
+    expect(ctx.db.insert).toHaveBeenCalledTimes(2);
+    expect(ctx.db.insert).toHaveBeenCalledWith(
+      "tasks",
+      expect.objectContaining({ ownerUserId: "user-1", parentTaskId: "t1" }),
     );
   });
 
@@ -327,6 +387,51 @@ describe("pomotask handler guards", () => {
     ).rejects.toThrow("Not authorized");
     expect(ctx.db.patch).not.toHaveBeenCalled();
     expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("completePomotaskPomodoro rejects an ownerless pomotask without writes", async () => {
+    const ctx = mockCtx({ type: "pomotask", status: "pending", realPomodoros: 0 });
+    await expect(
+      handlerOf(completePomotaskPomodoro)(ctx, {
+        taskId: "t1",
+        startedAt: 0,
+        durationSeconds: 1500,
+      }),
+    ).rejects.toThrow("Not authorized");
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("completePomotaskPomodoro updates owned task without patching ownerUserId", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      ownerUserId: "user-1",
+      status: "pending",
+      realPomodoros: 1,
+    });
+    await handlerOf(completePomotaskPomodoro)(ctx, {
+      taskId: "t1",
+      startedAt: 100,
+      durationSeconds: 1500,
+    });
+    expect(ctx.db.patch).toHaveBeenCalledWith("t1", {
+      realPomodoros: 2,
+      updatedAt: expect.any(Number),
+    });
+    expect(ctx.db.insert).toHaveBeenCalledWith(
+      "sessions",
+      expect.objectContaining({
+        taskId: "t1",
+        ownerUserId: "user-1",
+        type: "focus",
+      }),
+    );
+  });
+
+  it("getPomotaskTask returns null for an ownerless pomotask", async () => {
+    const ctx = mockCtx({ type: "pomotask", status: "pending" });
+    const result = await handlerOf(getPomotaskTask)(ctx, { taskId: "t1" });
+    expect(result).toBeNull();
   });
 });
 
@@ -464,53 +569,432 @@ describe("migration dedupe by externalId", () => {
   });
 });
 
-describe("listAllPomotaskTasks handler", () => {
+describe("listAllPomotaskTasks and listPomotaskTasksByProject handlers", () => {
   const handlerOf = (fn: unknown) =>
     (fn as { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> }).handler;
 
-  function listCtx(owned: unknown[], legacy: unknown[], userId: string | null = "user-1") {
-    const chain = (docs: unknown[]) => ({
-      withIndex: vi.fn(() => ({
-        filter: vi.fn(() => ({
-          order: vi.fn(() => ({ take: vi.fn(async () => docs) })),
-        })),
-      })),
+  function listCtx(owned: unknown[], userId: string | null = "user-1") {
+    const withIndex = vi.fn(() => ({
       filter: vi.fn(() => ({
-        order: vi.fn(() => ({ take: vi.fn(async () => docs) })),
+        order: vi.fn(() => ({ take: vi.fn(async () => owned) })),
       })),
-    });
+    }));
     return {
+      withIndex,
       auth: {
         getUserIdentity: vi.fn(async () => (userId ? { subject: userId } : null)),
       },
       db: {
-        query: vi.fn().mockReturnValueOnce(chain(owned)).mockReturnValueOnce(chain(legacy)),
+        query: vi.fn(() => ({ withIndex })),
       },
     };
   }
 
-  it("merges owned and legacy, dedupes by id, newest first", async () => {
+  it("listAllPomotaskTasks queries only by_owner for the caller (no legacy scan)", async () => {
     const owned = [
-      { _id: "a", _creationTime: 200, title: "owned-a" },
-      { _id: "b", _creationTime: 100, title: "owned-b" },
+      { _id: "a", _creationTime: 200, title: "owned-a", ownerUserId: "user-1" },
+      { _id: "b", _creationTime: 100, title: "owned-b", ownerUserId: "user-1" },
     ];
-    const legacy = [
-      { _id: "c", _creationTime: 300, title: "legacy-c" },
-      { _id: "a", _creationTime: 999, title: "legacy-dupe-a" },
-    ];
-    const ctx = listCtx(owned, legacy);
+    const ctx = listCtx(owned);
     const result = (await handlerOf(listAllPomotaskTasks)(ctx, {})) as Array<{
       _id: string;
       title: string;
     }>;
-    expect(result.map((d) => d._id)).toEqual(["c", "a", "b"]);
-    expect(result.find((d) => d._id === "a")?.title).toBe("owned-a");
+    expect(ctx.db.query).toHaveBeenCalledTimes(1);
+    expect(ctx.withIndex).toHaveBeenCalledWith("by_owner", expect.any(Function));
+    expect(result.map((d) => d._id)).toEqual(["a", "b"]);
   });
 
-  it("returns [] and never queries when unauthenticated", async () => {
-    const ctx = listCtx([], [], null);
+  it("listAllPomotaskTasks returns [] and never queries when unauthenticated", async () => {
+    const ctx = listCtx([], null);
     const result = await handlerOf(listAllPomotaskTasks)(ctx, {});
     expect(result).toEqual([]);
     expect(ctx.db.query).not.toHaveBeenCalled();
+  });
+
+  it("listPomotaskTasksByProject queries only by_owner for the caller (no legacy scan)", async () => {
+    const owned = [
+      {
+        _id: "a",
+        _creationTime: 200,
+        projectId: "proj-1",
+        ownerUserId: "user-1",
+        title: "owned-a",
+      },
+    ];
+    const ctx = listCtx(owned);
+    const result = (await handlerOf(listPomotaskTasksByProject)(ctx, {
+      projectId: "proj-1",
+    })) as Array<{ _id: string }>;
+    expect(ctx.db.query).toHaveBeenCalledTimes(1);
+    expect(ctx.withIndex).toHaveBeenCalledWith("by_owner", expect.any(Function));
+    expect(result.map((d) => d._id)).toEqual(["a"]);
+  });
+
+  it("listPomotaskTasksByProject returns [] when unauthenticated or projectId is skip", async () => {
+    const unauthCtx = listCtx([], null);
+    expect(
+      await handlerOf(listPomotaskTasksByProject)(unauthCtx, {
+        projectId: "proj-1",
+      }),
+    ).toEqual([]);
+    expect(unauthCtx.db.query).not.toHaveBeenCalled();
+
+    const skipCtx = listCtx([]);
+    expect(
+      await handlerOf(listPomotaskTasksByProject)(skipCtx, {
+        projectId: "skip",
+      }),
+    ).toEqual([]);
+    expect(skipCtx.db.query).not.toHaveBeenCalled();
+  });
+});
+
+describe("fail-closed tenant isolation and backfillTaskOwners migration", () => {
+  type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
+  const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+
+  type MemDoc = Record<string, any> & { _id: string; _creationTime: number };
+
+  function createMemoryDb() {
+    let seq = 1;
+    const tables = new Map<string, Map<string, MemDoc>>();
+    const idToTable = new Map<string, string>();
+
+    function getTable(name: string) {
+      let table = tables.get(name);
+      if (!table) {
+        table = new Map<string, MemDoc>();
+        tables.set(name, table);
+      }
+      return table;
+    }
+
+    function makeQuery(docs: MemDoc[]) {
+      const predicates: Array<(doc: MemDoc) => boolean> = [];
+      let desc = false;
+
+      const evalExpr = (doc: MemDoc, expr: any): any => {
+        if (expr && typeof expr === "object" && "__op" in expr) {
+          if (expr.__op === "field") return doc[expr.name];
+          if (expr.__op === "eq") {
+            return evalExpr(doc, expr.a) === evalExpr(doc, expr.b);
+          }
+          if (expr.__op === "and") {
+            return expr.args.every((sub: any) => Boolean(evalExpr(doc, sub)));
+          }
+        }
+        return expr;
+      };
+
+      const qExpr = {
+        field: (name: string) => ({ __op: "field", name }),
+        eq: (a: any, b: any) => ({ __op: "eq", a, b }),
+        and: (...args: any[]) => ({ __op: "and", args }),
+      };
+
+      const run = () => {
+        let rows = docs.filter((d) => predicates.every((p) => p(d)));
+        if (desc) {
+          rows = [...rows].sort((a, b) => b._creationTime - a._creationTime);
+        }
+        return rows.map((d) => ({ ...d }));
+      };
+
+      const builder: any = {
+        withIndex: (_name: string, fn: (q: any) => any) => {
+          const checks: Array<{ field: string; value: any }> = [];
+          const indexQ: any = {
+            eq: (field: string, value: any) => {
+              checks.push({ field, value });
+              return indexQ;
+            },
+          };
+          fn(indexQ);
+          predicates.push((doc) =>
+            checks.every(({ field, value }) => doc[field] === value),
+          );
+          return builder;
+        },
+        filter: (fn: (q: any) => any) => {
+          const expr = fn(qExpr);
+          predicates.push((doc) => Boolean(evalExpr(doc, expr)));
+          return builder;
+        },
+        order: (dir: "asc" | "desc") => {
+          desc = dir === "desc";
+          return builder;
+        },
+        take: async (n: number) => run().slice(0, n),
+        collect: async () => run(),
+        first: async () => run()[0] ?? null,
+      };
+
+      return builder;
+    }
+
+    return {
+      seed: (tableName: string, id: string, doc: Record<string, any>) => {
+        const record: MemDoc = {
+          ...doc,
+          _id: id,
+          _creationTime: Date.now() + seq++,
+        };
+        getTable(tableName).set(id, record);
+        idToTable.set(id, tableName);
+        return id;
+      },
+      insert: async (tableName: string, doc: Record<string, any>) => {
+        const id = `${tableName}_${String(seq++)}`;
+        const record: MemDoc = {
+          ...doc,
+          _id: id,
+          _creationTime: Date.now() + seq,
+        };
+        getTable(tableName).set(id, record);
+        idToTable.set(id, tableName);
+        return id;
+      },
+      get: async (id: string) => {
+        const tableName = idToTable.get(id);
+        if (!tableName) return null;
+        const doc = getTable(tableName).get(id);
+        return doc ? { ...doc } : null;
+      },
+      patch: async (id: string, patch: Record<string, any>) => {
+        const tableName = idToTable.get(id);
+        if (!tableName) throw new Error(`Document ${id} not found`);
+        const table = getTable(tableName);
+        const current = table.get(id);
+        if (!current) throw new Error(`Document ${id} not found`);
+        table.set(id, { ...current, ...patch });
+      },
+      delete: async (id: string) => {
+        const tableName = idToTable.get(id);
+        if (!tableName) return;
+        getTable(tableName).delete(id);
+        idToTable.delete(id);
+      },
+      query: (tableName: string) => makeQuery([...getTable(tableName).values()]),
+    };
+  }
+
+  function makeCtx(db: ReturnType<typeof createMemoryDb>, userId: string | null) {
+    return {
+      auth: {
+        getUserIdentity: async () => (userId ? { subject: userId } : null),
+      },
+      db,
+    };
+  }
+
+  it("blocks user_bob from reading, hijacking, splitting, completing, or deleting user_alice's ownerless legacy tasks", async () => {
+    const db = createMemoryDb();
+    db.seed("projects", "proj_alice_1", {
+      ownerUserId: "user_alice",
+      name: "Alice Project",
+    });
+    db.seed("tasks", "task_legacy_1", {
+      projectId: "proj_alice_1",
+      ownerUserId: undefined,
+      title: "Alice Legacy 1",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 3,
+      realPomodoros: 0,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1000,
+    });
+    db.seed("tasks", "task_legacy_2", {
+      projectId: "proj_alice_1",
+      ownerUserId: undefined,
+      title: "Alice Legacy 2",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 2,
+      realPomodoros: 0,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 2000,
+    });
+
+    const bobCtx = makeCtx(db, "user_bob");
+
+    // List queries must NOT include ownerless tasks
+    const bobList = await handlerOf(listAllPomotaskTasks)(bobCtx, {});
+    expect(bobList.map((t: any) => t._id)).not.toContain("task_legacy_1");
+    expect(bobList).toEqual([]);
+
+    const bobProjectList = await handlerOf(listPomotaskTasksByProject)(bobCtx, {
+      projectId: "proj_alice_1",
+    });
+    expect(bobProjectList).toEqual([]);
+
+    // Single-task get must return null
+    expect(
+      await handlerOf(getPomotaskTask)(bobCtx, { taskId: "task_legacy_1" }),
+    ).toBeNull();
+
+    // Update must throw "Not authorized" and leave ownerUserId & title unchanged
+    await expect(
+      handlerOf(updatePomotaskTask)(bobCtx, {
+        taskId: "task_legacy_1",
+        title: "CANARY_HIJACKED",
+      }),
+    ).rejects.toThrow("Not authorized");
+    const task1AfterUpdate = await db.get("task_legacy_1");
+    expect(task1AfterUpdate?.ownerUserId).toBeUndefined();
+    expect(task1AfterUpdate?.title).toBe("Alice Legacy 1");
+
+    // Split must throw "Not authorized" and leave task unchanged
+    await expect(
+      handlerOf(splitPomotaskTask)(bobCtx, { taskId: "task_legacy_1" }),
+    ).rejects.toThrow("Not authorized");
+    expect((await db.get("task_legacy_1"))?.status).toBe("pending");
+
+    // Complete pomodoro must throw "Not authorized" and leave task unchanged
+    await expect(
+      handlerOf(completePomotaskPomodoro)(bobCtx, {
+        taskId: "task_legacy_1",
+        startedAt: 1000,
+        durationSeconds: 1500,
+      }),
+    ).rejects.toThrow("Not authorized");
+    expect((await db.get("task_legacy_1"))?.realPomodoros).toBe(0);
+
+    // Delete must throw "Not authorized" and leave task_legacy_2 intact
+    await expect(
+      handlerOf(deletePomotaskTask)(bobCtx, { taskId: "task_legacy_2" }),
+    ).rejects.toThrow("Not authorized");
+    expect(await db.get("task_legacy_2")).not.toBeNull();
+  });
+
+  it("backfillTaskOwners populates ownerUserId from parent project, skips orphaned rows, is idempotent, and restores owner access", async () => {
+    const db = createMemoryDb();
+    db.seed("projects", "proj_alice_1", {
+      ownerUserId: "user_alice",
+      name: "Alice Project",
+    });
+    db.seed("tasks", "task_legacy_1", {
+      projectId: "proj_alice_1",
+      ownerUserId: undefined,
+      title: "Alice Legacy 1",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 2,
+      realPomodoros: 0,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1000,
+    });
+    db.seed("tasks", "task_legacy_2", {
+      projectId: "proj_alice_1",
+      ownerUserId: undefined,
+      title: "Alice Legacy 2",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 1,
+      realPomodoros: 0,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 2000,
+    });
+    db.seed("tasks", "task_orphan", {
+      projectId: "proj_missing",
+      ownerUserId: undefined,
+      title: "Orphaned Task",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 1,
+      realPomodoros: 0,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 3000,
+    });
+    db.seed("tasks", "task_already_owned", {
+      projectId: "proj_alice_1",
+      ownerUserId: "user_alice",
+      title: "Already Owned",
+      type: "pomotask",
+      status: "pending",
+      estimatedPomodoros: 1,
+      realPomodoros: 0,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 4000,
+    });
+
+    const internalCtx = { db };
+    const firstRun = await handlerOf(backfillTaskOwners)(internalCtx, {});
+    expect(firstRun).toEqual({
+      scanned: 3,
+      updated: 2,
+      skipped: 1,
+      skippedTaskIds: ["task_orphan"],
+    });
+
+    expect((await db.get("task_legacy_1"))?.ownerUserId).toBe("user_alice");
+    expect((await db.get("task_legacy_2"))?.ownerUserId).toBe("user_alice");
+    expect((await db.get("task_orphan"))?.ownerUserId).toBeUndefined();
+
+    // Idempotent second run updates 0 rows and still flags only the orphan
+    const secondRun = await handlerOf(backfillTaskOwners)(internalCtx, {});
+    expect(secondRun).toEqual({
+      scanned: 1,
+      updated: 0,
+      skipped: 1,
+      skippedTaskIds: ["task_orphan"],
+    });
+
+    // After backfill, Alice sees and can manage her legacy tasks
+    const aliceCtx = makeCtx(db, "user_alice");
+    const aliceTasks = await handlerOf(listAllPomotaskTasks)(aliceCtx, {});
+    expect(aliceTasks.map((t: any) => t._id).sort()).toEqual([
+      "task_already_owned",
+      "task_legacy_1",
+      "task_legacy_2",
+    ]);
+
+    const aliceProjectTasks = await handlerOf(listPomotaskTasksByProject)(
+      aliceCtx,
+      { projectId: "proj_alice_1" },
+    );
+    expect(aliceProjectTasks.map((t: any) => t._id).sort()).toEqual([
+      "task_already_owned",
+      "task_legacy_1",
+      "task_legacy_2",
+    ]);
+
+    expect(
+      (await handlerOf(getPomotaskTask)(aliceCtx, { taskId: "task_legacy_1" }))
+        ?._id,
+    ).toBe("task_legacy_1");
+
+    await handlerOf(updatePomotaskTask)(aliceCtx, {
+      taskId: "task_legacy_1",
+      title: "Alice Updated",
+    });
+    expect((await db.get("task_legacy_1"))?.title).toBe("Alice Updated");
+
+    // Bob is still completely blocked
+    const bobCtx = makeCtx(db, "user_bob");
+    expect(await handlerOf(listAllPomotaskTasks)(bobCtx, {})).toEqual([]);
+    await expect(
+      handlerOf(updatePomotaskTask)(bobCtx, {
+        taskId: "task_legacy_1",
+        title: "CANARY_HIJACKED",
+      }),
+    ).rejects.toThrow("Not authorized");
+    await expect(
+      handlerOf(deletePomotaskTask)(bobCtx, { taskId: "task_legacy_2" }),
+    ).rejects.toThrow("Not authorized");
+    expect(await db.get("task_legacy_2")).not.toBeNull();
   });
 });
