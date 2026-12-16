@@ -57,8 +57,18 @@ export const updateProject = mutation({
     color: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
+
+    if (
+      !project.ownerUserId ||
+      String(project.ownerUserId) !== String(identity.subject)
+    ) {
+      throw new Error("Not authorized");
+    }
 
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     if (args.name !== undefined) patch.name = args.name;
