@@ -1,34 +1,22 @@
 import { describe, it, expect, vi } from "vitest";
 
-// Mock the Convex server module
-vi.mock("convex/server", () => ({
-  query: vi.fn((config: any) => config),
-  mutation: vi.fn((config: any) => config),
-  queryGeneric: vi.fn((config: any) => config),
-  mutationGeneric: vi.fn((config: any) => config),
-  actionGeneric: vi.fn((config: any) => config),
-  httpActionGeneric: vi.fn((config: any) => config),
-  internalQueryGeneric: vi.fn((config: any) => config),
-  internalMutationGeneric: vi.fn((config: any) => config),
-  internalMutation: vi.fn((config: any) => config),
-  internalActionGeneric: vi.fn((config: any) => config),
-}));
-
-// Mock v from convex/values
-vi.mock("convex/values", () => ({
-  v: {
-    id: (table: string) => ({ t: "id", table }),
-    string: () => ({ t: "string" }),
-    optional: (val: any) => ({ t: "optional", inner: val }),
-    number: () => ({ t: "number" }),
-    null: () => ({ t: "null" }),
-    boolean: () => ({ t: "boolean" }),
-    array: (val: any) => ({ t: "array", inner: val }),
-    union: (...vals: any[]) => ({ t: "union", variants: vals }),
-    literal: (val: string) => ({ t: "literal", value: val }),
-    object: (fields: any) => ({ t: "object", fields }),
-  },
-}));
+// Mock the Convex server module (preserving schema/table helpers for @convex-dev/auth/server)
+vi.mock("convex/server", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    query: vi.fn((config: any) => config),
+    mutation: vi.fn((config: any) => config),
+    queryGeneric: vi.fn((config: any) => config),
+    mutationGeneric: vi.fn((config: any) => config),
+    actionGeneric: vi.fn((config: any) => config),
+    httpActionGeneric: vi.fn((config: any) => config),
+    internalQueryGeneric: vi.fn((config: any) => config),
+    internalMutationGeneric: vi.fn((config: any) => config),
+    internalMutation: vi.fn((config: any) => config),
+    internalActionGeneric: vi.fn((config: any) => config),
+  };
+});
 
 interface MockTask {
   _id: string;
@@ -282,7 +270,7 @@ describe("pomotask handler guards", () => {
     return {
       auth: {
         getUserIdentity: vi.fn(async () =>
-          userId ? { subject: userId } : null,
+          userId ? { subject: `${userId}|session-1` } : null,
         ),
       },
       db: {
@@ -445,7 +433,7 @@ describe("agent progress + watchdog guard", () => {
   it("reportProgress refreshes startedAt for the claiming agent", async () => {
     const ctx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async (id: string) =>
@@ -471,7 +459,7 @@ describe("agent progress + watchdog guard", () => {
   it("reportProgress rejects a different agent without writing logs or refreshing startedAt", async () => {
     const ctx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async (id: string) =>
@@ -529,7 +517,7 @@ describe("migration dedupe by externalId", () => {
   function dedupeCtx(existing: unknown) {
     return {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({ _id: "p1", ownerUserId: "user-1" })),
@@ -586,7 +574,9 @@ describe("listAllPomotaskTasks and listPomotaskTasksByProject handlers", () => {
     return {
       withIndex,
       auth: {
-        getUserIdentity: vi.fn(async () => (userId ? { subject: userId } : null)),
+        getUserIdentity: vi.fn(async () =>
+          userId ? { subject: `${userId}|session-1` } : null,
+        ),
       },
       db: {
         query: vi.fn(() => ({ withIndex })),
@@ -786,7 +776,8 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
   function makeCtx(db: ReturnType<typeof createMemoryDb>, userId: string | null) {
     return {
       auth: {
-        getUserIdentity: async () => (userId ? { subject: userId } : null),
+        getUserIdentity: async () =>
+          userId ? { subject: `${userId}|session-1` } : null,
       },
       db,
     };
@@ -1055,7 +1046,9 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
       const insertSpy = vi.fn();
       const ctx = {
         auth: {
-          getUserIdentity: vi.fn(async () => ({ subject: "user_bob" })),
+          getUserIdentity: vi.fn(async () => ({
+            subject: "user_bob|session-bob",
+          })),
         },
         db: {
           get: vi.fn(async () => null),
@@ -1087,7 +1080,9 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
 
       const crossTenantCtx = {
         auth: {
-          getUserIdentity: vi.fn(async () => ({ subject: "user_bob" })),
+          getUserIdentity: vi.fn(async () => ({
+            subject: "user_bob|session-bob",
+          })),
         },
         db: {
           get: vi.fn(async () => ({
@@ -1114,7 +1109,9 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
 
       const ownerlessProjectCtx = {
         auth: {
-          getUserIdentity: vi.fn(async () => ({ subject: "user_bob" })),
+          getUserIdentity: vi.fn(async () => ({
+            subject: "user_bob|session-bob",
+          })),
         },
         db: {
           get: vi.fn(async () => ({
@@ -1181,7 +1178,7 @@ describe("estimatedPomodoros bounds and split guards", () => {
   it("createPomotaskTask rejects out-of-range, non-finite, and fractional estimatedPomodoros without inserting", async () => {
     const ctx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({
@@ -1218,7 +1215,7 @@ describe("estimatedPomodoros bounds and split guards", () => {
   it("updatePomotaskTask rejects invalid estimatedPomodoros without patching and allows 1..10", async () => {
     const ctx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({
@@ -1254,7 +1251,7 @@ describe("estimatedPomodoros bounds and split guards", () => {
   it("migrateUserTask rejects invalid estimatedPomodoros without inserting and allows 1..10", async () => {
     const ctx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({
@@ -1304,7 +1301,7 @@ describe("estimatedPomodoros bounds and split guards", () => {
     for (const bad of invalidValues) {
       const ctx = {
         auth: {
-          getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+          getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
         },
         db: {
           get: vi.fn(async () => ({
@@ -1331,7 +1328,7 @@ describe("estimatedPomodoros bounds and split guards", () => {
     // Still rejects estimatedPomodoros === 1
     const singleCtx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({
@@ -1368,7 +1365,7 @@ describe("estimatedPomodoros bounds and split guards", () => {
     let subSeq = 0;
     const ctx = {
       auth: {
-        getUserIdentity: vi.fn(async () => ({ subject: "user-1" })),
+        getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({ ...currentTask })),

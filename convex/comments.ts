@@ -1,7 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { isOwnedBy, requireUserId } from "./lib/auth";
+import { isOwnedBy, requireAuthUserId } from "./lib/auth";
 
 export const addComment = mutation({
   args: {
@@ -13,7 +13,7 @@ export const addComment = mutation({
     parentCommentId: v.optional(v.id("taskComments")),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const task = await ctx.db.get(args.taskId);
     if (!task || !isOwnedBy(task.ownerUserId, userId)) {
       throw new Error("Not authorized");
@@ -68,7 +68,7 @@ export const listComments = query({
     taskId: v.id("tasks"),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const task = await ctx.db.get(args.taskId);
     if (!task || !isOwnedBy(task.ownerUserId, userId)) {
       throw new Error("Not authorized");

@@ -1,6 +1,10 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { isOwnedBy } from "./lib/auth";
+import {
+  getOptionalAuthUserId,
+  isOwnedBy,
+  requireAuthUserId,
+} from "./lib/auth";
 
 const DEFAULT_PROJECT_COLOR = "#6366f1";
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -18,11 +22,11 @@ function validateProjectColor(color: string | undefined): string {
 /** List all projects owned by the authenticated user */
 export const listProjects = query({
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return [];
+    const userId = await getOptionalAuthUserId(ctx);
+    if (!userId) return [];
     return await ctx.db
       .query("projects")
-      .filter((q) => q.eq(q.field("ownerUserId"), identity.subject))
+      .filter((q) => q.eq(q.field("ownerUserId"), userId))
       .order("desc")
       .take(200);
   },
@@ -32,15 +36,15 @@ export const listProjects = query({
 export const getProject = query({
   args: { projectId: v.string() },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
+    const userId = await getOptionalAuthUserId(ctx);
+    if (!userId) return null;
     if (!args.projectId || args.projectId === "skip") return null;
 
     const projectId = ctx.db.normalizeId("projects", args.projectId);
     if (!projectId) return null;
 
     const project = await ctx.db.get(projectId);
-    if (!project || !isOwnedBy(project.ownerUserId, identity.subject)) {
+    if (!project || !isOwnedBy(project.ownerUserId, userId)) {
       return null;
     }
 
@@ -56,14 +60,12 @@ export const createProject = mutation({
     color: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
+    const userId = await requireAuthUserId(ctx);
 
     const color = validateProjectColor(args.color);
     const now = Date.now();
     return await ctx.db.insert("projects", {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ownerUserId: identity.subject as any,
+      ownerUserId: userId,
       name: args.name,
       description: args.description,
       color,
@@ -82,16 +84,12 @@ export const updateProject = mutation({
     color: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
+    const userId = await requireAuthUserId(ctx);
 
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
 
-    if (
-      !project.ownerUserId ||
-      String(project.ownerUserId) !== String(identity.subject)
-    ) {
+    if (!isOwnedBy(project.ownerUserId, userId)) {
       throw new Error("Not authorized");
     }
 
@@ -111,14 +109,10 @@ export const updateProject = mutation({
 export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
+    const userId = await requireAuthUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
-    if (
-      project.ownerUserId &&
-      String(project.ownerUserId) !== String(identity.subject)
-    )
+    if (project.ownerUserId && !isOwnedBy(project.ownerUserId, userId))
       throw new Error("Not authorized");
     const tasks = await ctx.db
       .query("tasks")
@@ -135,8 +129,7 @@ export const deleteProject = mutation({
 
 /**
  * Insert a project during Dexie→Convex migration.
- * Accepts explicit ownerUserId so it works immediately after sign-up
- * (does not rely on ctx.auth identity).
+ * Verifies the explicit ownerUserId matches the authenticated user.
  */
 export const migrateUserProject = mutation({
   args: {
@@ -149,9 +142,8 @@ export const migrateUserProject = mutation({
     updatedAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || identity.subject !== args.ownerUserId)
-      throw new Error("Not authenticated");
+    const userId = await requireAuthUserId(ctx);
+    if (userId !== args.ownerUserId) throw new Error("Not authenticated");
     const color = validateProjectColor(args.color);
     if (args.externalId !== undefined) {
       const existing = await ctx.db
