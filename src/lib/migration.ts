@@ -26,7 +26,7 @@ interface ErrorEntry {
  * 4. Only if all inserts succeed → clear Dexie tables
  * 5. If anything fails → Dexie is left untouched, error propagated
  *
- * @param ownerUserId - The Convex user ID (from identity.subject) of the
+ * @param ownerUserId - The canonical Convex user ID (from users.getCurrentUserId) of the
  *   newly signed-up user
  * @returns { projects, tasks } counts of migrated items
  */

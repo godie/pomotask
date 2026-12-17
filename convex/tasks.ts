@@ -1,7 +1,11 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { isOwnedBy, requireUserId } from "./lib/auth";
+import {
+  getOptionalAuthUserId,
+  isOwnedBy,
+  requireAuthUserId,
+} from "./lib/auth";
 
 // ─── Agent-oriented mutations & queries (existing) ───
 
@@ -14,7 +18,7 @@ export const createTask = mutation({
     type: v.string(),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project || !isOwnedBy(project.ownerUserId, userId)) {
       throw new Error("Not authorized");
@@ -22,14 +26,12 @@ export const createTask = mutation({
 
     const taskId = await ctx.db.insert("tasks", {
       projectId: args.projectId,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ownerUserId: userId as any,
+      ownerUserId: userId,
       title: args.title,
       description: args.description,
       type: args.type,
       status: "pending",
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      createdBy: userId as any,
+      createdBy: userId,
       waitingForClarification: false,
       retryCount: 0,
       maxRetries: 3,
@@ -56,7 +58,7 @@ export const claimTask = mutation({
     type: v.string(),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     if (args.type === "pomotask") {
       throw new Error("Not authorized");
     }
@@ -74,8 +76,7 @@ export const claimTask = mutation({
       .filter((q) =>
         q.and(
           q.eq(q.field("waitingForClarification"), false),
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          q.eq(q.field("ownerUserId"), userId as any),
+          q.eq(q.field("ownerUserId"), userId),
         ),
       )
       .first();
@@ -100,7 +101,7 @@ export const reportProgress = mutation({
     level: v.union(v.literal("info"), v.literal("warn"), v.literal("error")),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const [task, agent] = await Promise.all([
       ctx.db.get(args.taskId),
       ctx.db.get(args.agentId),
@@ -139,7 +140,7 @@ export const completeTask = mutation({
     resultPayload: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const [task, agent] = await Promise.all([
       ctx.db.get(args.taskId),
       ctx.db.get(args.agentId),
@@ -180,7 +181,7 @@ export const failTask = mutation({
     reason: v.string(),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const [task, agent] = await Promise.all([
       ctx.db.get(args.taskId),
       ctx.db.get(args.agentId),
@@ -218,7 +219,7 @@ export const failTask = mutation({
 export const listByProject = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project || !isOwnedBy(project.ownerUserId, userId)) {
       throw new Error("Not authorized");
@@ -229,8 +230,7 @@ export const listByProject = query({
       .filter((q) =>
         q.and(
           q.eq(q.field("projectId"), args.projectId),
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          q.eq(q.field("ownerUserId"), userId as any),
+          q.eq(q.field("ownerUserId"), userId),
         ),
       )
       .take(100);
@@ -241,11 +241,10 @@ export const listByProject = query({
 export const listByStatus = query({
   args: { status: v.string() },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const tasks = await ctx.db
       .query("tasks")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId as any))
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
       .filter((q) => q.eq(q.field("status"), args.status))
       .take(100);
     return tasks;
@@ -255,7 +254,7 @@ export const listByStatus = query({
 export const getTask = query({
   args: { taskId: v.id("tasks") },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const task = await ctx.db.get(args.taskId);
     if (!task || !isOwnedBy(task.ownerUserId, userId)) {
       throw new Error("Not authorized");
@@ -304,7 +303,7 @@ export const createPomotaskTask = mutation({
     estimatedPomodoros: v.number(),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
     if (!isOwnedBy(project.ownerUserId, userId))
@@ -316,8 +315,7 @@ export const createPomotaskTask = mutation({
     return await ctx.db.insert("tasks", {
       projectId: args.projectId,
       // shortcut: ownerUserId arg kept for caller compat, ignored; upgrade: remove arg once callers drop it.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ownerUserId: userId as any,
+      ownerUserId: userId,
       title: args.title,
       type: "pomotask",
       status: "pending",
@@ -346,7 +344,7 @@ export const updatePomotaskTask = mutation({
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
@@ -376,7 +374,7 @@ export const deletePomotaskTask = mutation({
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
@@ -394,7 +392,7 @@ export const splitPomotaskTask = mutation({
     const task = await ctx.db.get(args.taskId);
     if (!task) throw new Error("Task not found");
 
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     if (!canAccessPomotaskTask(task, userId))
       throw new Error("Not authorized");
 
@@ -439,12 +437,11 @@ export const splitPomotaskTask = mutation({
 /** List all pomotask tasks across all projects */
 export const listAllPomotaskTasks = query({
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return [];
+    const userId = await getOptionalAuthUserId(ctx);
+    if (!userId) return [];
     return await ctx.db
       .query("tasks")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
       .filter((q) => q.eq(q.field("type"), "pomotask"))
       .order("desc")
       .take(200);
@@ -456,13 +453,12 @@ export const listPomotaskTasksByProject = query({
   args: { projectId: v.string() },
   handler: async (ctx, args) => {
     if (!args.projectId || args.projectId === "skip") return [];
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return [];
+    const userId = await getOptionalAuthUserId(ctx);
+    if (!userId) return [];
     // Compare against the stored projectId field (string-comparable IDs)
     return await ctx.db
       .query("tasks")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
       .filter((q) =>
         q.and(
           q.eq(q.field("projectId"), args.projectId),
@@ -481,12 +477,12 @@ export const getPomotaskTask = query({
     if (!args.taskId || args.taskId === "skip") return null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const task = await ctx.db.get(args.taskId as any);
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
+    const userId = await getOptionalAuthUserId(ctx);
+    if (!userId) return null;
     if (
       !canAccessPomotaskTask(
         task as unknown as { type?: string; ownerUserId?: string } | null,
-        identity.subject,
+        userId,
       )
     )
       return null;
@@ -502,10 +498,8 @@ export const completePomotaskPomodoro = mutation({
     durationSeconds: v.number(),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const now = Date.now();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const ownerUserId = userId as any;
     if (args.taskId !== undefined) {
       const task = await ctx.db.get(args.taskId);
       if (!task) throw new Error("Task not found");
@@ -518,7 +512,7 @@ export const completePomotaskPomodoro = mutation({
     }
     return await ctx.db.insert("sessions", {
       taskId: args.taskId,
-      ownerUserId,
+      ownerUserId: userId,
       startedAt: args.startedAt,
       completedAt: now,
       type: "focus",
@@ -530,12 +524,11 @@ export const completePomotaskPomodoro = mutation({
 /** Focus sessions for the authenticated user (stats), newest first. */
 export const listFocusSessions = query({
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return [];
+    const userId = await getOptionalAuthUserId(ctx);
+    if (!userId) return [];
     const docs = await ctx.db
       .query("sessions")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .withIndex("by_owner", (q) => q.eq("ownerUserId", identity.subject as any))
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
       .filter((q) => q.eq(q.field("type"), "focus"))
       .order("desc")
       .take(500);
@@ -610,12 +603,11 @@ export const migrateUserTask = mutation({
     externalId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || identity.subject !== args.ownerUserId)
-      throw new Error("Not authenticated");
+    const userId = await requireAuthUserId(ctx);
+    if (userId !== args.ownerUserId) throw new Error("Not authenticated");
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
-    if (!isOwnedBy(project.ownerUserId, identity.subject))
+    if (!isOwnedBy(project.ownerUserId, userId))
       throw new Error("Not authorized");
 
     assertValidEstimatedPomodoros(args.estimatedPomodoros);

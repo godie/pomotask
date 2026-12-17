@@ -1,32 +1,21 @@
 import { describe, it, expect, vi } from "vitest";
 
-vi.mock("convex/server", () => ({
-  query: vi.fn((config: any) => config),
-  mutation: vi.fn((config: any) => config),
-  queryGeneric: vi.fn((config: any) => config),
-  mutationGeneric: vi.fn((config: any) => config),
-  actionGeneric: vi.fn((config: any) => config),
-  httpActionGeneric: vi.fn((config: any) => config),
-  internalQueryGeneric: vi.fn((config: any) => config),
-  internalMutationGeneric: vi.fn((config: any) => config),
-  internalMutation: vi.fn((config: any) => config),
-  internalActionGeneric: vi.fn((config: any) => config),
-}));
-
-vi.mock("convex/values", () => ({
-  v: {
-    id: (table: string) => ({ t: "id", table }),
-    string: () => ({ t: "string" }),
-    optional: (val: any) => ({ t: "optional", inner: val }),
-    number: () => ({ t: "number" }),
-    null: () => ({ t: "null" }),
-    boolean: () => ({ t: "boolean" }),
-    array: (val: any) => ({ t: "array", inner: val }),
-    union: (...vals: any[]) => ({ t: "union", variants: vals }),
-    literal: (val: string) => ({ t: "literal", value: val }),
-    object: (fields: any) => ({ t: "object", fields }),
-  },
-}));
+vi.mock("convex/server", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    query: vi.fn((config: any) => config),
+    mutation: vi.fn((config: any) => config),
+    queryGeneric: vi.fn((config: any) => config),
+    mutationGeneric: vi.fn((config: any) => config),
+    actionGeneric: vi.fn((config: any) => config),
+    httpActionGeneric: vi.fn((config: any) => config),
+    internalQueryGeneric: vi.fn((config: any) => config),
+    internalMutationGeneric: vi.fn((config: any) => config),
+    internalMutation: vi.fn((config: any) => config),
+    internalActionGeneric: vi.fn((config: any) => config),
+  };
+});
 
 import {
   createTask,
@@ -168,7 +157,8 @@ function createMemoryDb() {
 function makeCtx(db: ReturnType<typeof createMemoryDb>, userId: string | null) {
   return {
     auth: {
-      getUserIdentity: async () => (userId ? { subject: userId } : null),
+      getUserIdentity: async () =>
+        userId ? { subject: `${userId}|session-1` } : null,
     },
     db,
   };

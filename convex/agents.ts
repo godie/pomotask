@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { isOwnedBy, requireUserId } from "./lib/auth";
+import { isOwnedBy, requireAuthUserId } from "./lib/auth";
 
 export const registerAgent = mutation({
   args: {
@@ -9,10 +9,9 @@ export const registerAgent = mutation({
     capabilities: v.array(v.string()),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const agentId = await ctx.db.insert("agents", {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ownerUserId: userId as any,
+      ownerUserId: userId,
       name: args.name,
       type: args.type,
       status: "active",
@@ -29,7 +28,7 @@ export const heartbeatAgent = mutation({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const agent = await ctx.db.get(args.agentId);
     if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
       throw new Error("Not authorized");
@@ -50,7 +49,7 @@ export const getAgentStatus = query({
     agentId: v.id("agents"),
   },
   handler: async (ctx, args) => {
-    const userId = await requireUserId(ctx);
+    const userId = await requireAuthUserId(ctx);
     const agent = await ctx.db.get(args.agentId);
     if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
       throw new Error("Not authorized");
@@ -59,8 +58,7 @@ export const getAgentStatus = query({
     const tasksClaimed = (
       await ctx.db
         .query("tasks")
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId as any))
+        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
         .filter((q) => q.eq(q.field("claimedBy"), args.agentId))
         .collect()
     ).length;
@@ -68,8 +66,7 @@ export const getAgentStatus = query({
     const tasksCompleted = (
       await ctx.db
         .query("tasks")
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId as any))
+        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
         .filter((q) =>
           q.and(
             q.eq(q.field("claimedBy"), args.agentId),
