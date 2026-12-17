@@ -6,7 +6,8 @@ const crons = cronJobs();
 crons.interval(
   "reset stuck tasks",
   { minutes: 10 },
-  internal.watchdog.resetStuckTasks
+  internal.watchdog.resetStuckTasks,
+  {},
 );
 
 export default crons;

@@ -216,6 +216,7 @@ import {
   getPomotaskTask,
   backfillTaskOwners,
 } from "../../../convex/tasks";
+import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
 import { migrateUserProject } from "../../../convex/projects";
 import { resetStuckTasks } from "../../../convex/watchdog";
 
@@ -515,16 +516,24 @@ describe("agent progress + watchdog guard", () => {
       db: {
         query: vi.fn(() => ({
           withIndex: vi.fn(() => ({
-            collect: vi.fn(async () => [stuck]),
+            paginate: vi.fn(async () => ({
+              page: [stuck],
+              isDone: true,
+              continueCursor: "",
+            })),
           })),
         })),
         patch: vi.fn(async () => undefined),
         insert: vi.fn(async () => "log-1"),
       },
+      scheduler: {
+        runAfter: vi.fn(async () => undefined),
+      },
     };
     await handlerOf(resetStuckTasks)(ctx, {});
     expect(ctx.db.patch).not.toHaveBeenCalled();
     expect(ctx.db.insert).not.toHaveBeenCalled();
+    expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
   });
 });
 
@@ -738,6 +747,22 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
           return builder;
         },
         take: async (n: number) => run().slice(0, n),
+        paginate: async (opts: { numItems: number; cursor: string | null }) => {
+          const allMatching = run();
+          const filtered =
+            opts.cursor === null
+              ? allMatching
+              : allMatching.filter(
+                  (doc) => doc._creationTime > Number(opts.cursor),
+                );
+          const page = filtered.slice(0, opts.numItems);
+          const isDone = filtered.length <= opts.numItems;
+          const continueCursor =
+            page.length > 0
+              ? String(page[page.length - 1]._creationTime)
+              : (opts.cursor ?? "");
+          return { page, isDone, continueCursor };
+        },
         collect: async () => run(),
         first: async () => run()[0] ?? null,
       };
@@ -1012,6 +1037,132 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
       handlerOf(deletePomotaskTask)(bobCtx, { taskId: "task_legacy_2" }),
     ).rejects.toThrow("Not authorized");
     expect(await db.get("task_legacy_2")).not.toBeNull();
+  });
+
+  it("backfillTaskOwners paginates across batches, self-schedules with runAfter(0, ...), skips orphans safely, and patches in parallel without .collect()", async () => {
+    const db = createMemoryDb();
+    db.seed("projects", "proj_a", {
+      ownerUserId: "user_a",
+      name: "Project A",
+    });
+    db.seed("projects", "proj_b", {
+      ownerUserId: "user_b",
+      name: "Project B",
+    });
+
+    const totalTasks = MUTATION_BATCH_SIZE * 2 + 15;
+    for (let i = 0; i < totalTasks; i++) {
+      // Every 10th task is orphaned (missing project) to verify cursor pagination never loops
+      const projectId =
+        i % 10 === 0 ? "proj_missing" : i % 2 === 0 ? "proj_a" : "proj_b";
+      db.seed("tasks", `task_batch_${String(i)}`, {
+        projectId,
+        ownerUserId: undefined,
+        title: `Task ${String(i)}`,
+        type: "pomotask",
+        status: "pending",
+        estimatedPomodoros: 1,
+        realPomodoros: 0,
+        waitingForClarification: false,
+        retryCount: 0,
+        maxRetries: 3,
+        createdAt: 1000 + i,
+      });
+    }
+
+    let inFlightPatches = 0;
+    let maxConcurrentPatches = 0;
+    let inFlightGets = 0;
+    let maxConcurrentGets = 0;
+    const origGet = db.get;
+    const origPatch = db.patch;
+    const origQuery = db.query;
+    const collectSpy = vi.fn(() => {
+      throw new Error("backfillTaskOwners must not call .collect()");
+    });
+
+    const instrumentedDb = {
+      ...db,
+      query: (tableName: string) => {
+        const builder = origQuery(tableName);
+        return {
+          ...builder,
+          collect: collectSpy,
+        };
+      },
+      get: async (id: string) => {
+        inFlightGets += 1;
+        maxConcurrentGets = Math.max(maxConcurrentGets, inFlightGets);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        try {
+          return await origGet(id);
+        } finally {
+          inFlightGets -= 1;
+        }
+      },
+      patch: async (id: string, fields: Record<string, unknown>) => {
+        inFlightPatches += 1;
+        maxConcurrentPatches = Math.max(maxConcurrentPatches, inFlightPatches);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        try {
+          await origPatch(id, fields);
+        } finally {
+          inFlightPatches -= 1;
+        }
+      },
+    };
+
+    const scheduledQueue: Array<{ delayMs: number; args: Record<string, any> }> =
+      [];
+    const runAfter = vi.fn(
+      async (delayMs: number, _fnRef: unknown, args: Record<string, any>) => {
+        scheduledQueue.push({ delayMs, args });
+      },
+    );
+
+    const internalCtx = {
+      db: instrumentedDb,
+      scheduler: { runAfter },
+    };
+
+    let invocations = 0;
+    let totalScanned = 0;
+    let totalUpdated = 0;
+    let totalSkipped = 0;
+
+    let nextArgs: Record<string, any> | undefined = {};
+    while (nextArgs !== undefined) {
+      invocations += 1;
+      const result = (await handlerOf(backfillTaskOwners)(
+        internalCtx,
+        nextArgs,
+      )) as {
+        scanned: number;
+        updated: number;
+        skipped: number;
+        skippedTaskIds: string[];
+      };
+      expect(result.scanned).toBeLessThanOrEqual(MUTATION_BATCH_SIZE);
+      totalScanned += result.scanned;
+      totalUpdated += result.updated;
+      totalSkipped += result.skipped;
+      const next = scheduledQueue.shift();
+      if (next) {
+        expect(next.delayMs).toBe(0);
+        nextArgs = next.args;
+      } else {
+        nextArgs = undefined;
+      }
+    }
+
+    expect(collectSpy).not.toHaveBeenCalled();
+    expect(invocations).toBe(3);
+    expect(runAfter).toHaveBeenCalledTimes(2);
+    expect(totalScanned).toBe(totalTasks);
+    expect(totalSkipped).toBe(Math.ceil(totalTasks / 10));
+    expect(totalUpdated).toBe(totalTasks - totalSkipped);
+    expect(maxConcurrentGets).toBeGreaterThan(1);
+    expect(maxConcurrentPatches).toBeGreaterThan(1);
   });
 
   describe("migrateUserTask project ownership checks", () => {

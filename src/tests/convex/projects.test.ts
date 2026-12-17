@@ -20,10 +20,12 @@ vi.mock("convex/server", async (importOriginal) => {
 import {
   createProject,
   deleteProject,
+  deleteProjectTasksBatch,
   getProject,
   migrateUserProject,
   updateProject,
 } from "../../../convex/projects";
+import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
 
 type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
 const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
@@ -542,49 +544,95 @@ function createDeleteProjectCtx(
     initialTasks.map((task) => [task._id, { ...task }]),
   );
 
+  const collectSpy = vi.fn(() => {
+    throw new Error("deleteProject must not call .collect()");
+  });
+
   const db = {
     get: vi.fn(async (id: string) => {
       const doc = projects.get(id) ?? tasks.get(id);
       return doc ? { ...doc } : null;
     }),
-    query: vi.fn((table: string) => ({
-      filter: vi.fn(
-        (
-          predicateBuilder: (q: {
-            field: (name: string) => string;
-            eq: (
-              fieldName: string,
-              value: unknown,
-            ) => (doc: Record<string, unknown>) => boolean;
-          }) => (doc: Record<string, unknown>) => boolean,
-        ) => {
-          const predicate = predicateBuilder({
-            field: (name: string) => name,
-            eq: (fieldName: string, value: unknown) => (doc) =>
-              doc[fieldName] === value,
-          });
-          return {
-            collect: vi.fn(async () => {
-              const source =
-                table === "tasks"
-                  ? Array.from(tasks.values())
-                  : table === "projects"
-                    ? Array.from(projects.values())
-                    : [];
-              return source
-                .filter((doc) =>
-                  predicate(doc as unknown as Record<string, unknown>),
-                )
-                .map((doc) => ({ ...doc }));
-            }),
-          };
-        },
-      ),
-    })),
+    query: vi.fn((table: string) => {
+      const predicates: Array<(doc: Record<string, unknown>) => boolean> = [];
+
+      const run = () => {
+        const source =
+          table === "tasks"
+            ? Array.from(tasks.values())
+            : table === "projects"
+              ? Array.from(projects.values())
+              : [];
+        return source
+          .filter((doc) =>
+            predicates.every((p) =>
+              p(doc as unknown as Record<string, unknown>),
+            ),
+          )
+          .map((doc) => ({ ...doc }));
+      };
+
+      const builder: any = {
+        withIndex: vi.fn(
+          (
+            _indexName: string,
+            indexBuilder: (q: {
+              eq: (fieldName: string, value: unknown) => unknown;
+            }) => unknown,
+          ) => {
+            const checks: Array<{ fieldName: string; value: unknown }> = [];
+            const indexQ = {
+              eq: (fieldName: string, value: unknown) => {
+                checks.push({ fieldName, value });
+                return indexQ;
+              },
+            };
+            indexBuilder(indexQ);
+            predicates.push((doc) =>
+              checks.every(({ fieldName, value }) => doc[fieldName] === value),
+            );
+            return builder;
+          },
+        ),
+        filter: vi.fn(
+          (
+            predicateBuilder: (q: {
+              field: (name: string) => string;
+              eq: (
+                fieldName: string,
+                value: unknown,
+              ) => (doc: Record<string, unknown>) => boolean;
+            }) => (doc: Record<string, unknown>) => boolean,
+          ) => {
+            const predicate = predicateBuilder({
+              field: (name: string) => name,
+              eq: (fieldName: string, value: unknown) => (doc) =>
+                doc[fieldName] === value,
+            });
+            predicates.push(predicate);
+            return builder;
+          },
+        ),
+        take: vi.fn(async (n: number) => run().slice(0, n)),
+        collect: collectSpy,
+      };
+
+      return builder;
+    }),
     delete: vi.fn(async (id: string) => {
       projects.delete(id);
       tasks.delete(id);
     }),
+  };
+
+  const scheduler = {
+    runAfter: vi.fn(
+      async (
+        _delayMs: number,
+        _fnRef: unknown,
+        _args: Record<string, any>,
+      ): Promise<void> => undefined,
+    ),
   };
 
   return {
@@ -595,9 +643,11 @@ function createDeleteProjectCtx(
         ),
       },
       db,
+      scheduler,
     },
     projects,
     tasks,
+    collectSpy,
   };
 }
 
@@ -787,5 +837,89 @@ describe("Convex projects.deleteProject authorization and cascade ownership", ()
     expect(projects.has(ownerProject._id)).toBe(false);
     expect(ctx.db.delete).toHaveBeenCalledTimes(1);
     expect(ctx.db.delete).toHaveBeenCalledWith(ownerProject._id);
+    expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
+  });
+
+  it("deletes large projects in bounded parallel batches via deleteProjectTasksBatch, preserves foreign/ownerless tasks, and terminates cleanly without .collect()", async () => {
+    const ownedCount = MUTATION_BATCH_SIZE * 2 + 25;
+    const foreignCount = MUTATION_BATCH_SIZE + 5;
+    const initialTasks: StoredTask[] = [];
+
+    for (let i = 0; i < ownedCount; i++) {
+      initialTasks.push({
+        _id: `tasks_owned_${String(i)}`,
+        projectId: ownerProject._id,
+        ownerUserId: "users_owner",
+        title: `Owned Task ${String(i)}`,
+      });
+    }
+    for (let i = 0; i < foreignCount; i++) {
+      initialTasks.push({
+        _id: `tasks_foreign_${String(i)}`,
+        projectId: ownerProject._id,
+        ownerUserId: i % 2 === 0 ? "users_other_tenant" : undefined,
+        title: `Foreign Or Ownerless Task ${String(i)}`,
+      });
+    }
+
+    const { ctx, projects, tasks, collectSpy } = createDeleteProjectCtx(
+      [ownerProject],
+      initialTasks,
+      "users_owner",
+    );
+
+    let inFlightDeletes = 0;
+    let maxConcurrentDeletes = 0;
+    const origDelete = ctx.db.delete;
+    ctx.db.delete = vi.fn(async (id: string) => {
+      inFlightDeletes += 1;
+      maxConcurrentDeletes = Math.max(maxConcurrentDeletes, inFlightDeletes);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      try {
+        await origDelete(id);
+      } finally {
+        inFlightDeletes -= 1;
+      }
+    });
+
+    const scheduledQueue: Array<{ delayMs: number; args: Record<string, any> }> =
+      [];
+    ctx.scheduler.runAfter = vi.fn(
+      async (delayMs: number, _fnRef: unknown, args: Record<string, any>) => {
+        scheduledQueue.push({ delayMs, args });
+      },
+    );
+
+    // First transaction deletes project + first batch of MUTATION_BATCH_SIZE owned tasks
+    await handlerOf(deleteProject)(ctx, { projectId: ownerProject._id });
+    expect(projects.has(ownerProject._id)).toBe(false);
+    expect(scheduledQueue).toHaveLength(1);
+    expect(scheduledQueue[0].delayMs).toBe(0);
+    expect(scheduledQueue[0].args).toEqual({
+      projectId: ownerProject._id,
+      ownerUserId: "users_owner",
+    });
+
+    // Drain background batches via deleteProjectTasksBatch
+    let backgroundBatches = 0;
+    while (scheduledQueue.length > 0) {
+      const next = scheduledQueue.shift();
+      if (!next) break;
+      expect(next.delayMs).toBe(0);
+      backgroundBatches += 1;
+      await handlerOf(deleteProjectTasksBatch)(ctx, next.args);
+    }
+
+    expect(collectSpy).not.toHaveBeenCalled();
+    expect(backgroundBatches).toBe(2);
+    expect(ctx.scheduler.runAfter).toHaveBeenCalledTimes(2);
+    expect(maxConcurrentDeletes).toBeGreaterThan(1);
+
+    // All owned tasks deleted, all foreign/ownerless tasks preserved
+    const remainingOwned = Array.from(tasks.values()).filter(
+      (t) => t.ownerUserId === "users_owner",
+    );
+    expect(remainingOwned).toHaveLength(0);
+    expect(tasks.size).toBe(foreignCount);
   });
 });
