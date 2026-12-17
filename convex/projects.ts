@@ -112,14 +112,17 @@ export const deleteProject = mutation({
     const userId = await requireAuthUserId(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
-    if (project.ownerUserId && !isOwnedBy(project.ownerUserId, userId))
+    if (!isOwnedBy(project.ownerUserId, userId)) {
       throw new Error("Not authorized");
+    }
     const tasks = await ctx.db
       .query("tasks")
       .filter((q) => q.eq(q.field("projectId"), args.projectId))
       .collect();
     for (const task of tasks) {
-      await ctx.db.delete(task._id);
+      if (isOwnedBy(task.ownerUserId, userId)) {
+        await ctx.db.delete(task._id);
+      }
     }
     await ctx.db.delete(args.projectId);
   },

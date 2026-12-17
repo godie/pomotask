@@ -19,6 +19,7 @@ vi.mock("convex/server", async (importOriginal) => {
 
 import {
   createProject,
+  deleteProject,
   getProject,
   migrateUserProject,
   updateProject,
@@ -519,5 +520,272 @@ describe("Convex projects strict hex color validation", () => {
       updatedAt: 1000,
     });
     expect(store.get(validId)?.color).toBe("#10B981");
+  });
+});
+
+interface StoredTask {
+  _id: string;
+  projectId: string;
+  ownerUserId?: string;
+  title: string;
+}
+
+function createDeleteProjectCtx(
+  initialProjects: StoredProject[],
+  initialTasks: StoredTask[],
+  userId: string | null,
+) {
+  const projects = new Map<string, StoredProject>(
+    initialProjects.map((project) => [project._id, { ...project }]),
+  );
+  const tasks = new Map<string, StoredTask>(
+    initialTasks.map((task) => [task._id, { ...task }]),
+  );
+
+  const db = {
+    get: vi.fn(async (id: string) => {
+      const doc = projects.get(id) ?? tasks.get(id);
+      return doc ? { ...doc } : null;
+    }),
+    query: vi.fn((table: string) => ({
+      filter: vi.fn(
+        (
+          predicateBuilder: (q: {
+            field: (name: string) => string;
+            eq: (
+              fieldName: string,
+              value: unknown,
+            ) => (doc: Record<string, unknown>) => boolean;
+          }) => (doc: Record<string, unknown>) => boolean,
+        ) => {
+          const predicate = predicateBuilder({
+            field: (name: string) => name,
+            eq: (fieldName: string, value: unknown) => (doc) =>
+              doc[fieldName] === value,
+          });
+          return {
+            collect: vi.fn(async () => {
+              const source =
+                table === "tasks"
+                  ? Array.from(tasks.values())
+                  : table === "projects"
+                    ? Array.from(projects.values())
+                    : [];
+              return source
+                .filter((doc) =>
+                  predicate(doc as unknown as Record<string, unknown>),
+                )
+                .map((doc) => ({ ...doc }));
+            }),
+          };
+        },
+      ),
+    })),
+    delete: vi.fn(async (id: string) => {
+      projects.delete(id);
+      tasks.delete(id);
+    }),
+  };
+
+  return {
+    ctx: {
+      auth: {
+        getUserIdentity: vi.fn(async () =>
+          userId ? { subject: userId } : null,
+        ),
+      },
+      db,
+    },
+    projects,
+    tasks,
+  };
+}
+
+describe("Convex projects.deleteProject authorization and cascade ownership", () => {
+  const ownerProject: StoredProject = {
+    _id: "projects_owner_1",
+    ownerUserId: "users_owner",
+    name: "Owner Project",
+    description: "Private project",
+    color: "#6366f1",
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+
+  const ownerTask: StoredTask = {
+    _id: "tasks_owner_1",
+    projectId: ownerProject._id,
+    ownerUserId: "users_owner",
+    title: "Owner Task",
+  };
+
+  it("rejects unauthenticated callers without deleting the project or its tasks", async () => {
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [ownerProject],
+      [ownerTask],
+      null,
+    );
+
+    await expect(
+      handlerOf(deleteProject)(ctx, { projectId: ownerProject._id }),
+    ).rejects.toThrow("Not authenticated");
+
+    expect(ctx.db.get).not.toHaveBeenCalled();
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+    expect(projects.has(ownerProject._id)).toBe(true);
+    expect(tasks.has(ownerTask._id)).toBe(true);
+  });
+
+  it("throws Project not found for nonexistent projects", async () => {
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [ownerProject],
+      [ownerTask],
+      "users_owner",
+    );
+
+    await expect(
+      handlerOf(deleteProject)(ctx, { projectId: "projects_missing" }),
+    ).rejects.toThrow("Project not found");
+
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+    expect(projects.has(ownerProject._id)).toBe(true);
+    expect(tasks.has(ownerTask._id)).toBe(true);
+  });
+
+  it("rejects authenticated non-owners without deleting the project or its tasks", async () => {
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [ownerProject],
+      [ownerTask],
+      "users_other_002",
+    );
+
+    await expect(
+      handlerOf(deleteProject)(ctx, { projectId: ownerProject._id }),
+    ).rejects.toThrow("Not authorized");
+
+    expect(ctx.db.query).not.toHaveBeenCalled();
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+    expect(projects.has(ownerProject._id)).toBe(true);
+    expect(tasks.has(ownerTask._id)).toBe(true);
+  });
+
+  it("fails closed for legacy projects with missing (undefined) ownerUserId", async () => {
+    const legacyProject: StoredProject = {
+      ...ownerProject,
+      _id: "proj_legacy_undefined_owner",
+      ownerUserId: undefined,
+    };
+    const victimTask: StoredTask = {
+      _id: "task_victim_undefined_owner",
+      projectId: legacyProject._id,
+      ownerUserId: "user_victim_001",
+      title: "Victim Task",
+    };
+
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [legacyProject],
+      [victimTask],
+      "user_other_002",
+    );
+
+    await expect(
+      handlerOf(deleteProject)(ctx, { projectId: legacyProject._id }),
+    ).rejects.toThrow("Not authorized");
+
+    expect(ctx.db.query).not.toHaveBeenCalled();
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+    expect(projects.has(legacyProject._id)).toBe(true);
+    expect(tasks.has(victimTask._id)).toBe(true);
+  });
+
+  it("fails closed for legacy projects with empty string ownerUserId", async () => {
+    const emptyOwnerProject: StoredProject = {
+      ...ownerProject,
+      _id: "proj_legacy_empty_owner",
+      ownerUserId: "",
+    };
+    const victimTask: StoredTask = {
+      _id: "task_victim_empty_owner",
+      projectId: emptyOwnerProject._id,
+      ownerUserId: "user_victim_001",
+      title: "Victim Task",
+    };
+
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [emptyOwnerProject],
+      [victimTask],
+      "user_other_002",
+    );
+
+    await expect(
+      handlerOf(deleteProject)(ctx, { projectId: emptyOwnerProject._id }),
+    ).rejects.toThrow("Not authorized");
+
+    expect(ctx.db.query).not.toHaveBeenCalled();
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+    expect(projects.has(emptyOwnerProject._id)).toBe(true);
+    expect(tasks.has(victimTask._id)).toBe(true);
+  });
+
+  it("deletes only caller-owned tasks and preserves cross-tenant or ownerless tasks on cascade", async () => {
+    const secondOwnerTask: StoredTask = {
+      _id: "tasks_owner_2",
+      projectId: ownerProject._id,
+      ownerUserId: "users_owner",
+      title: "Second Owner Task",
+    };
+    const foreignTask: StoredTask = {
+      _id: "tasks_foreign_1",
+      projectId: ownerProject._id,
+      ownerUserId: "users_other_tenant",
+      title: "Foreign Tenant Task",
+    };
+    const ownerlessTask: StoredTask = {
+      _id: "tasks_ownerless_1",
+      projectId: ownerProject._id,
+      ownerUserId: undefined,
+      title: "Ownerless Legacy Task",
+    };
+    const unrelatedProjectTask: StoredTask = {
+      _id: "tasks_other_project_1",
+      projectId: "projects_other_2",
+      ownerUserId: "users_owner",
+      title: "Task In Another Project",
+    };
+
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [ownerProject],
+      [
+        ownerTask,
+        secondOwnerTask,
+        foreignTask,
+        ownerlessTask,
+        unrelatedProjectTask,
+      ],
+      "users_owner",
+    );
+
+    await handlerOf(deleteProject)(ctx, { projectId: ownerProject._id });
+
+    expect(projects.has(ownerProject._id)).toBe(false);
+    expect(tasks.has(ownerTask._id)).toBe(false);
+    expect(tasks.has(secondOwnerTask._id)).toBe(false);
+    expect(tasks.has(foreignTask._id)).toBe(true);
+    expect(tasks.has(ownerlessTask._id)).toBe(true);
+    expect(tasks.has(unrelatedProjectTask._id)).toBe(true);
+  });
+
+  it("allows the authenticated owner to delete a project with no tasks", async () => {
+    const { ctx, projects } = createDeleteProjectCtx(
+      [ownerProject],
+      [],
+      "users_owner",
+    );
+
+    await handlerOf(deleteProject)(ctx, { projectId: ownerProject._id });
+
+    expect(projects.has(ownerProject._id)).toBe(false);
+    expect(ctx.db.delete).toHaveBeenCalledTimes(1);
+    expect(ctx.db.delete).toHaveBeenCalledWith(ownerProject._id);
   });
 });
