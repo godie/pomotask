@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { shortSha, versionStatus, type VersionStatus } from "@/lib/version";
 
@@ -10,25 +10,23 @@ export function VersionIndicator({
 }: {
   currentSha?: string;
 }) {
-  const [latestSha, setLatestSha] = useState<string | null>(null);
-  const [status, setStatus] = useState<VersionStatus>("checking");
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(MAIN_HEAD_API, { headers: { Accept: "application/vnd.github+json" } })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${String(r.status)}`))))
-      .then((data: { sha: string }) => {
-        if (cancelled) return;
-        setLatestSha(data.sha);
-        setStatus(versionStatus(currentSha, data.sha));
-      })
-      .catch(() => {
-        if (!cancelled) setStatus("unknown");
+  const query = useQuery({
+    queryKey: ["main-head-sha", currentSha],
+    queryFn: async (): Promise<{ sha: string }> => {
+      const res = await fetch(MAIN_HEAD_API, {
+        headers: { Accept: "application/vnd.github+json" },
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentSha]);
+      if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+      return res.json() as Promise<{ sha: string }>;
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const latestSha = query.data?.sha ?? null;
+  let status: VersionStatus = "checking";
+  if (query.isError) status = "unknown";
+  if (query.isSuccess) status = versionStatus(currentSha, latestSha);
 
   const targetSha = latestSha ?? currentSha;
   const label =

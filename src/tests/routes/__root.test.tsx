@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createRoute,
   createRouter,
@@ -24,6 +25,17 @@ vi.mock("@tanstack/router-devtools", () => ({
 }));
 
 describe("RootLayout", () => {
+  const renderRouter = (router: ReturnType<typeof createMockRouter>) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+  };
+
   const createMockRouter = () => {
     const rootRoute = RootRoute;
     const indexRoute = createRoute({
@@ -53,7 +65,7 @@ describe("RootLayout", () => {
     });
 
     const router = createMockRouter();
-    render(<RouterProvider router={router} />);
+    renderRouter(router);
 
     await waitFor(() => {
       expect(screen.getAllByText(/Timer/i)[0]).toBeInTheDocument();
@@ -76,7 +88,7 @@ describe("RootLayout", () => {
     });
 
     const router = createMockRouter();
-    render(<RouterProvider router={router} />);
+    renderRouter(router);
 
     await waitFor(() => {
       expect(screen.getByText(/FOCUS: 20:00/i)).toBeInTheDocument();
@@ -91,7 +103,7 @@ describe("RootLayout", () => {
     });
 
     const router = createMockRouter();
-    render(<RouterProvider router={router} />);
+    renderRouter(router);
 
     // Wait to ensure mini-timer bar doesn't appear
     await waitFor(() => {
