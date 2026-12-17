@@ -1,11 +1,12 @@
 /** Map raw Convex Auth errors to short, human messages. Never render stacks. */
 export function authErrorMessage(err: unknown, flow: "signIn" | "signUp"): string {
   const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes("InvalidAccountId") || raw.includes("Invalid credentials")) {
-    return "No account found with that email. Create one to get started.";
-  }
-  if (raw.includes("InvalidSecret")) {
-    return "Wrong password. Try again or reset it.";
+  if (
+    raw.includes("InvalidAccountId") ||
+    raw.includes("InvalidSecret") ||
+    raw.includes("Invalid credentials")
+  ) {
+    return "Invalid email or password.";
   }
   if (raw.includes("TooManyFailedAttempts")) {
     return "Too many failed attempts. Try again later.";
