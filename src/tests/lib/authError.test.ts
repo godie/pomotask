@@ -4,15 +4,36 @@ import { authErrorMessage } from "@/lib/authError";
 afterEach(() => vi.restoreAllMocks());
 
 describe("authErrorMessage", () => {
-  it("maps InvalidAccountId to a friendly create-account hint", () => {
-    expect(
-      authErrorMessage(new Error("[CONVEX A(auth:signIn)] InvalidAccountId at retrieveAccount"), "signIn"),
-    ).toBe("No account found with that email. Create one to get started.");
+  it("returns the same generic message for InvalidAccountId, InvalidSecret, Invalid credentials, and TooManyFailedAttempts", () => {
+    const unknownAccountMsg = authErrorMessage(
+      new Error("[CONVEX A(auth:signIn)] InvalidAccountId at retrieveAccount"),
+      "signIn",
+    );
+    const wrongPasswordMsg = authErrorMessage(
+      new Error("[CONVEX A(auth:signIn)] InvalidSecret at retrieveAccount"),
+      "signIn",
+    );
+    const invalidCredentialsMsg = authErrorMessage(
+      new Error("[CONVEX A(auth:signIn)] Invalid credentials"),
+      "signIn",
+    );
+    const rateLimitedMsg = authErrorMessage(
+      new Error("[CONVEX A(auth:signIn)] TooManyFailedAttempts at retrieveAccount"),
+      "signIn",
+    );
+
+    expect(unknownAccountMsg).toBe("Invalid email or password.");
+    expect(wrongPasswordMsg).toBe("Invalid email or password.");
+    expect(invalidCredentialsMsg).toBe("Invalid email or password.");
+    expect(rateLimitedMsg).toBe("Invalid email or password.");
+    expect(unknownAccountMsg).toBe(wrongPasswordMsg);
+    expect(unknownAccountMsg).toBe(rateLimitedMsg);
   });
 
-  it("maps InvalidSecret and rate limiting", () => {
-    expect(authErrorMessage(new Error("InvalidSecret"), "signIn")).toMatch(/wrong password/i);
-    expect(authErrorMessage(new Error("TooManyFailedAttempts"), "signIn")).toMatch(/too many/i);
+  it("preserves network error messages", () => {
+    expect(authErrorMessage(new Error("Failed to fetch"), "signIn")).toBe(
+      "Cannot reach the server. Check your connection.",
+    );
   });
 
   it("never leaks the raw stack for unknown errors", () => {
