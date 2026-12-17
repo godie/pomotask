@@ -78,7 +78,7 @@ describe("convex/auth Password provider error normalization", () => {
     ).rejects.toThrow("Invalid credentials");
   });
 
-  it("lets TooManyFailedAttempts propagate during signIn", async () => {
+  it("normalizes TooManyFailedAttempts to Invalid credentials during signIn", async () => {
     const provider = await loadMaterializedPasswordProvider();
     const ctx = makeActionCtx("TooManyFailedAttempts");
 
@@ -87,7 +87,7 @@ describe("convex/auth Password provider error normalization", () => {
         { flow: "signIn", email: "user@example.com", password: "wrong-password" },
         ctx,
       ),
-    ).rejects.toThrow("TooManyFailedAttempts");
+    ).rejects.toThrow("Invalid credentials");
   });
 
   it("returns userId when signIn credentials are valid", async () => {

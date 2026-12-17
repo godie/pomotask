@@ -4,12 +4,10 @@ export function authErrorMessage(err: unknown, flow: "signIn" | "signUp"): strin
   if (
     raw.includes("InvalidAccountId") ||
     raw.includes("InvalidSecret") ||
-    raw.includes("Invalid credentials")
+    raw.includes("Invalid credentials") ||
+    raw.includes("TooManyFailedAttempts")
   ) {
     return "Invalid email or password.";
-  }
-  if (raw.includes("TooManyFailedAttempts")) {
-    return "Too many failed attempts. Try again later.";
   }
   if (raw.includes("already exists") || raw.includes("duplicate")) {
     return "An account with that email already exists. Sign in instead.";

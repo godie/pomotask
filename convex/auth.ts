@@ -21,7 +21,8 @@ function createPasswordProvider(): ConvexCredentialsConfig {
       if (
         params.flow === "signIn" &&
         (message.includes("InvalidAccountId") ||
-          message.includes("InvalidSecret"))
+          message.includes("InvalidSecret") ||
+          message.includes("TooManyFailedAttempts"))
       ) {
         throw new Error("Invalid credentials");
       }
