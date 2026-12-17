@@ -70,7 +70,8 @@ jobs:
   # ─── 2b. AUTH E2E (against the Convex dev deployment, no deploy key) ──
   auth-e2e:
     name: Auth E2E (dev Convex)
-    runs-on: ubuntu-latest
+    # Playwright does not ship chromium builds for ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     needs: [test]
     env:
       E2E_CONVEX_URL: ${{ vars.E2E_CONVEX_URL }}
