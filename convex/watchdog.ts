@@ -1,7 +1,10 @@
 import { internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import { MUTATION_BATCH_SIZE } from "./lib/batch";
+import {
+  MUTATION_BATCH_SIZE,
+  WATCHDOG_CONTINUATION_DELAY_MS,
+} from "./lib/batch";
 
 export const resetStuckTasks = internalMutation({
   args: {
@@ -69,9 +72,13 @@ export const resetStuckTasks = internalMutation({
     await Promise.all(writePromises);
 
     if (!isDone) {
-      await ctx.scheduler.runAfter(0, internal.watchdog.resetStuckTasks, {
-        cursor: continueCursor,
-      });
+      await ctx.scheduler.runAfter(
+        WATCHDOG_CONTINUATION_DELAY_MS,
+        internal.watchdog.resetStuckTasks,
+        {
+          cursor: continueCursor,
+        },
+      );
     }
   },
 });

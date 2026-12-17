@@ -153,6 +153,12 @@ export const deleteProjectTasksBatch = internalMutation({
     ownerUserId: v.id("users"),
   },
   handler: async (ctx, args) => {
+    // Fail closed: refuse to delete tasks if the project document still exists.
+    const existingProject = await ctx.db.get(args.projectId);
+    if (existingProject) {
+      throw new Error("Cannot delete tasks for an existing project");
+    }
+
     const tasks = await ctx.db
       .query("tasks")
       .withIndex("by_owner", (q) => q.eq("ownerUserId", args.ownerUserId))

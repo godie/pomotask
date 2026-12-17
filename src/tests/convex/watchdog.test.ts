@@ -18,7 +18,10 @@ vi.mock("convex/server", async (importOriginal) => {
 });
 
 import { resetStuckTasks } from "../../../convex/watchdog";
-import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
+import {
+  MUTATION_BATCH_SIZE,
+  WATCHDOG_CONTINUATION_DELAY_MS,
+} from "../../../convex/lib/batch";
 
 const STUCK_THRESHOLD_MS = 30 * 60 * 1000;
 
@@ -187,7 +190,7 @@ describe("Convex watchdog.ts - resetStuckTasks handler", () => {
     expect(runAfterMock).not.toHaveBeenCalled();
   });
 
-  it("paginates across multiple batches, self-schedules with runAfter(0, ...), skips healthy/unclaimed tasks safely, and executes writes concurrently", async () => {
+  it("paginates across multiple batches, self-schedules with WATCHDOG_CONTINUATION_DELAY_MS, skips healthy/unclaimed tasks safely, and executes writes concurrently", async () => {
     const tasks = new Map<string, Task & { _creationTime: number }>();
     const totalTasks = MUTATION_BATCH_SIZE * 2 + 12;
     let expectedPatchedCount = 0;
@@ -299,7 +302,7 @@ describe("Convex watchdog.ts - resetStuckTasks handler", () => {
       await resetStuckTasksHandler(mockCtx, nextArgs);
       const next = scheduledQueue.shift();
       if (next) {
-        expect(next.delayMs).toBe(0);
+        expect(next.delayMs).toBe(WATCHDOG_CONTINUATION_DELAY_MS);
         nextArgs = next.args;
       } else {
         nextArgs = undefined;

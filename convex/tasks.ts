@@ -537,8 +537,16 @@ export const listFocusSessions = query({
 /**
  * Idempotent internal backfill that populates missing `task.ownerUserId`
  * from each task's parent project (`project.ownerUserId`).
+ * Processes at most `MUTATION_BATCH_SIZE` ownerless tasks per invocation and
+ * automatically schedules continuation batches via `ctx.scheduler.runAfter`
+ * when more rows remain.
+ *
  * Rows whose parent project is missing or lacks `ownerUserId` are skipped
  * and returned in `skippedTaskIds`.
+ *
+ * Note: The returned `{ scanned, updated, skipped, skippedTaskIds }` values
+ * reflect this page/batch only, not cumulative totals across any scheduled
+ * continuation batches.
  */
 export const backfillTaskOwners = internalMutation({
   args: {

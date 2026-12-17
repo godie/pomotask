@@ -922,4 +922,26 @@ describe("Convex projects.deleteProject authorization and cascade ownership", ()
     expect(remainingOwned).toHaveLength(0);
     expect(tasks.size).toBe(foreignCount);
   });
+
+  it("deleteProjectTasksBatch fails closed and refuses to delete tasks if the project still exists", async () => {
+    const { ctx, projects, tasks } = createDeleteProjectCtx(
+      [ownerProject],
+      [ownerTask],
+      "users_owner",
+    );
+
+    await expect(
+      handlerOf(deleteProjectTasksBatch)(ctx, {
+        projectId: ownerProject._id,
+        ownerUserId: "users_owner",
+      }),
+    ).rejects.toThrow("Cannot delete tasks for an existing project");
+
+    expect(ctx.db.get).toHaveBeenCalledWith(ownerProject._id);
+    expect(ctx.db.query).not.toHaveBeenCalled();
+    expect(ctx.db.delete).not.toHaveBeenCalled();
+    expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
+    expect(projects.has(ownerProject._id)).toBe(true);
+    expect(tasks.has(ownerTask._id)).toBe(true);
+  });
 });
