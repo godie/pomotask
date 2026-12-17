@@ -279,7 +279,7 @@ describe("pomotask handler guards", () => {
         insert: vi.fn(async () => "session-1"),
         delete: vi.fn(async () => undefined),
         normalizeId: vi.fn((tableName: string, id: string) =>
-          tableName === "tasks" ? id : null,
+          tableName === "tasks" && /^[a-z0-9_]+$/i.test(id) ? id : null,
         ),
       },
     };
@@ -426,6 +426,21 @@ describe("pomotask handler guards", () => {
     const ctx = mockCtx({ type: "pomotask", status: "pending" });
     const result = await handlerOf(getPomotaskTask)(ctx, { taskId: "t1" });
     expect(result).toBeNull();
+  });
+
+  it("getPomotaskTask returns null without calling db.get when normalizeId rejects a malformed id", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      ownerUserId: "user-1",
+      status: "pending",
+    });
+    const result = await handlerOf(getPomotaskTask)(ctx, {
+      taskId: "not-an-id",
+    });
+    expect(result).toBeNull();
+    expect(ctx.db.normalizeId).toHaveBeenCalledWith("tasks", "not-an-id");
+    expect(ctx.db.normalizeId).toHaveReturnedWith(null);
+    expect(ctx.db.get).not.toHaveBeenCalled();
   });
 });
 
@@ -1547,13 +1562,22 @@ describe("auth-first ordering, uniform authorization errors, and getPomotaskTask
     for (const badId of [
       "",
       "skip",
-      "not-a-valid-id",
+      "not-an-id",
       "agents:attacker-agent-1",
     ]) {
       expect(
         await handlerOf(getPomotaskTask)(attackerCtx, { taskId: badId }),
       ).toBeNull();
     }
+    expect(db.normalizeId).toHaveBeenCalledTimes(2);
+    expect(db.normalizeId).toHaveBeenNthCalledWith(1, "tasks", "not-an-id");
+    expect(db.normalizeId).toHaveNthReturnedWith(1, null);
+    expect(db.normalizeId).toHaveBeenNthCalledWith(
+      2,
+      "tasks",
+      "agents:attacker-agent-1",
+    );
+    expect(db.normalizeId).toHaveNthReturnedWith(2, null);
     expect(db.get).not.toHaveBeenCalled();
 
     // Valid owned tasks ID succeeds
