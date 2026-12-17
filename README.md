@@ -104,6 +104,27 @@ UI/UX designed in [Google Stitch](https://stitch.withgoogle.com/projects/6328229
 
 ---
 
+## 🔁 Stitch Loop data feed
+
+A local, on-demand script collects product snapshots and sends them as Stitch Loop contexts to the bound workspace. Setup (once):
+
+```bash
+npm install -g @google/stitch        # Node 20+
+stitch agent-skills add              # installs Stitch Loop skills locally
+stitch config set workspace 3e2894be-e657-4e6a-98e5-01753ebc0d38
+stitch status --json                 # verify auth
+```
+
+Send streams (no secrets in the repo — auth comes from `~/.stitch/credentials.json`):
+
+```bash
+node scripts/stitch-loop-feed.mjs --dry-run          # validate all payloads, send nothing
+node scripts/stitch-loop-feed.mjs                    # send all three streams
+node scripts/stitch-loop-feed.mjs --stream=ci       # one stream: tasks | testing | ci
+```
+
+Streams: **tasks** (status counts + estimated vs real pomodoros from Convex), **testing** (test-file inventory; CI is the source of truth for results), **ci** (latest GitHub Actions runs and job conclusions). Each snapshot updates a distinct context via `stitch create context --json`.
+
 ## 📖 Documentation
 
 - [MVP Scope](./MVPSCOPE.md)
