@@ -85,10 +85,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # PR builds only compile the frontend; the Convex deploy lives in its
-      # own environment-scoped job below, so no production key is in scope.
-      - name: Build frontend only (PR preview, no backend deploy)
-        if: github.event_name == 'pull_request'
+      # Always compile the frontend (PRs and main). The Convex deploy lives in
+      # its own environment-scoped job below, so no production key is in scope.
+      # Without this on push-to-main there is no dist/ artifact for Deploy Production.
+      - name: Build frontend
         run: pnpm codegen && pnpm build
         env:
           SITE_URL: ${{ vars.SITE_URL }}
