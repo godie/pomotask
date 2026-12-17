@@ -1,10 +1,12 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import {
   getOptionalAuthUserId,
   isOwnedBy,
   requireAuthUserId,
 } from "./lib/auth";
+import { MUTATION_BATCH_SIZE } from "./lib/batch";
 
 const DEFAULT_PROJECT_COLOR = "#6366f1";
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -105,7 +107,7 @@ export const updateProject = mutation({
   },
 });
 
-/** Delete a project */
+/** Delete a project and its first batch of owned tasks, scheduling cleanup for remaining tasks */
 export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
@@ -115,16 +117,70 @@ export const deleteProject = mutation({
     if (!isOwnedBy(project.ownerUserId, userId)) {
       throw new Error("Not authorized");
     }
+
     const tasks = await ctx.db
       .query("tasks")
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
       .filter((q) => q.eq(q.field("projectId"), args.projectId))
-      .collect();
-    for (const task of tasks) {
-      if (isOwnedBy(task.ownerUserId, userId)) {
-        await ctx.db.delete(task._id);
-      }
+      .take(MUTATION_BATCH_SIZE);
+
+    const ownedTasks = tasks.filter((task) =>
+      isOwnedBy(task.ownerUserId, userId),
+    );
+
+    await Promise.all([
+      ...ownedTasks.map((task) => ctx.db.delete(task._id)),
+      ctx.db.delete(args.projectId),
+    ]);
+
+    if (tasks.length === MUTATION_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.projects.deleteProjectTasksBatch,
+        {
+          projectId: args.projectId,
+          ownerUserId: userId,
+        },
+      );
     }
-    await ctx.db.delete(args.projectId);
+  },
+});
+
+/** Delete subsequent batches of owned tasks for a deleted project */
+export const deleteProjectTasksBatch = internalMutation({
+  args: {
+    projectId: v.id("projects"),
+    ownerUserId: v.id("users"),
+  },
+  handler: async (ctx, args) => {
+    // Fail closed: refuse to delete tasks if the project document still exists.
+    const existingProject = await ctx.db.get(args.projectId);
+    if (existingProject) {
+      throw new Error("Cannot delete tasks for an existing project");
+    }
+
+    const tasks = await ctx.db
+      .query("tasks")
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", args.ownerUserId))
+      .filter((q) => q.eq(q.field("projectId"), args.projectId))
+      .take(MUTATION_BATCH_SIZE);
+
+    const ownedTasks = tasks.filter((task) =>
+      isOwnedBy(task.ownerUserId, args.ownerUserId),
+    );
+
+    await Promise.all(ownedTasks.map((task) => ctx.db.delete(task._id)));
+
+    if (tasks.length === MUTATION_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.projects.deleteProjectTasksBatch,
+        {
+          projectId: args.projectId,
+          ownerUserId: args.ownerUserId,
+        },
+      );
+    }
   },
 });
 

@@ -1,11 +1,13 @@
 import { internalMutation, mutation, query } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import {
   getOptionalAuthUserId,
   isOwnedBy,
   requireAuthUserId,
 } from "./lib/auth";
+import { MUTATION_BATCH_SIZE } from "./lib/batch";
 
 // ─── Agent-oriented mutations & queries (existing) ───
 
@@ -535,43 +537,77 @@ export const listFocusSessions = query({
 /**
  * Idempotent internal backfill that populates missing `task.ownerUserId`
  * from each task's parent project (`project.ownerUserId`).
+ * Processes at most `MUTATION_BATCH_SIZE` ownerless tasks per invocation and
+ * automatically schedules continuation batches via `ctx.scheduler.runAfter`
+ * when more rows remain.
+ *
  * Rows whose parent project is missing or lacks `ownerUserId` are skipped
  * and returned in `skippedTaskIds`.
+ *
+ * Note: The returned `{ scanned, updated, skipped, skippedTaskIds }` values
+ * reflect this page/batch only, not cumulative totals across any scheduled
+ * continuation batches.
  */
 export const backfillTaskOwners = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const ownerlessTasks = await ctx.db
+  args: {
+    cursor: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, args) => {
+    const { page, isDone, continueCursor } = await ctx.db
       .query("tasks")
       .withIndex("by_owner", (q) => q.eq("ownerUserId", undefined))
-      .collect();
+      .paginate({ numItems: MUTATION_BATCH_SIZE, cursor: args.cursor ?? null });
 
-    const projectCache = new Map<string, Doc<"projects"> | null>();
-    let updated = 0;
-    const skippedTaskIds: string[] = [];
-
-    for (const task of ownerlessTasks) {
+    const distinctProjectIds = new Map<string, Id<"projects">>();
+    for (const task of page) {
       const projectKey = String(task.projectId);
-      let project: Doc<"projects"> | null;
-      if (projectCache.has(projectKey)) {
-        project = projectCache.get(projectKey) ?? null;
-      } else {
-        project = await ctx.db.get(task.projectId);
-        projectCache.set(projectKey, project);
+      if (!distinctProjectIds.has(projectKey)) {
+        distinctProjectIds.set(projectKey, task.projectId);
       }
+    }
+
+    const projectEntries = await Promise.all(
+      Array.from(distinctProjectIds.entries()).map(
+        async ([projectKey, projectId]) => {
+          const project = await ctx.db.get(projectId);
+          return [projectKey, project] as const;
+        },
+      ),
+    );
+    const projectCache = new Map<string, Doc<"projects"> | null>(
+      projectEntries,
+    );
+
+    const skippedTaskIds: string[] = [];
+    const patches: Array<{ taskId: Id<"tasks">; ownerUserId: Id<"users"> }> =
+      [];
+
+    for (const task of page) {
+      const project = projectCache.get(String(task.projectId)) ?? null;
 
       if (!project || !project.ownerUserId) {
         skippedTaskIds.push(String(task._id));
         continue;
       }
 
-      await ctx.db.patch(task._id, { ownerUserId: project.ownerUserId });
-      updated += 1;
+      patches.push({ taskId: task._id, ownerUserId: project.ownerUserId });
+    }
+
+    await Promise.all(
+      patches.map(({ taskId, ownerUserId }) =>
+        ctx.db.patch(taskId, { ownerUserId }),
+      ),
+    );
+
+    if (!isDone) {
+      await ctx.scheduler.runAfter(0, internal.tasks.backfillTaskOwners, {
+        cursor: continueCursor,
+      });
     }
 
     return {
-      scanned: ownerlessTasks.length,
-      updated,
+      scanned: page.length,
+      updated: patches.length,
       skipped: skippedTaskIds.length,
       skippedTaskIds,
     };
