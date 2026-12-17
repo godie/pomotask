@@ -341,12 +341,11 @@ export const updatePomotaskTask = mutation({
     completedAt: v.optional(v.union(v.number(), v.null())),
   },
   handler: async (ctx, args) => {
-    const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
-
     const userId = await requireAuthUserId(ctx);
-    if (!canAccessPomotaskTask(task, userId))
+    const task = await ctx.db.get(args.taskId);
+    if (!task || !canAccessPomotaskTask(task, userId)) {
       throw new Error("Not authorized");
+    }
 
     const patch: Record<string, unknown> = {};
     if (args.title !== undefined) patch.title = args.title;
@@ -371,12 +370,11 @@ export const updatePomotaskTask = mutation({
 export const deletePomotaskTask = mutation({
   args: { taskId: v.id("tasks") },
   handler: async (ctx, args) => {
-    const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
-
     const userId = await requireAuthUserId(ctx);
-    if (!canAccessPomotaskTask(task, userId))
+    const task = await ctx.db.get(args.taskId);
+    if (!task || !canAccessPomotaskTask(task, userId)) {
       throw new Error("Not authorized");
+    }
 
     await ctx.db.delete(args.taskId);
   },
@@ -389,12 +387,11 @@ export const splitPomotaskTask = mutation({
     ownerUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const task = await ctx.db.get(args.taskId);
-    if (!task) throw new Error("Task not found");
-
     const userId = await requireAuthUserId(ctx);
-    if (!canAccessPomotaskTask(task, userId))
+    const task = await ctx.db.get(args.taskId);
+    if (!task || !canAccessPomotaskTask(task, userId)) {
       throw new Error("Not authorized");
+    }
 
     if (task.status === "divided") {
       throw new Error("Task has already been divided");
@@ -474,18 +471,15 @@ export const listPomotaskTasksByProject = query({
 export const getPomotaskTask = query({
   args: { taskId: v.string() },
   handler: async (ctx, args) => {
-    if (!args.taskId || args.taskId === "skip") return null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const task = await ctx.db.get(args.taskId as any);
     const userId = await getOptionalAuthUserId(ctx);
     if (!userId) return null;
-    if (
-      !canAccessPomotaskTask(
-        task as unknown as { type?: string; ownerUserId?: string } | null,
-        userId,
-      )
-    )
-      return null;
+    if (!args.taskId || args.taskId === "skip") return null;
+
+    const taskId = ctx.db.normalizeId("tasks", args.taskId);
+    if (!taskId) return null;
+
+    const task = await ctx.db.get(taskId);
+    if (!canAccessPomotaskTask(task, userId)) return null;
     return task;
   },
 });
