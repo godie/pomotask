@@ -278,6 +278,9 @@ describe("pomotask handler guards", () => {
         patch: vi.fn(async () => undefined),
         insert: vi.fn(async () => "session-1"),
         delete: vi.fn(async () => undefined),
+        normalizeId: vi.fn((tableName: string, id: string) =>
+          tableName === "tasks" && /^[a-z0-9_]+$/i.test(id) ? id : null,
+        ),
       },
     };
   }
@@ -423,6 +426,21 @@ describe("pomotask handler guards", () => {
     const ctx = mockCtx({ type: "pomotask", status: "pending" });
     const result = await handlerOf(getPomotaskTask)(ctx, { taskId: "t1" });
     expect(result).toBeNull();
+  });
+
+  it("getPomotaskTask returns null without calling db.get when normalizeId rejects a malformed id", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      ownerUserId: "user-1",
+      status: "pending",
+    });
+    const result = await handlerOf(getPomotaskTask)(ctx, {
+      taskId: "not-an-id",
+    });
+    expect(result).toBeNull();
+    expect(ctx.db.normalizeId).toHaveBeenCalledWith("tasks", "not-an-id");
+    expect(ctx.db.normalizeId).toHaveReturnedWith(null);
+    expect(ctx.db.get).not.toHaveBeenCalled();
   });
 });
 
@@ -768,6 +786,9 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
         if (!tableName) return;
         getTable(tableName).delete(id);
         idToTable.delete(id);
+      },
+      normalizeId: (tableName: string, id: string) => {
+        return idToTable.get(id) === tableName ? id : null;
       },
       query: (tableName: string) => makeQuery([...getTable(tableName).values()]),
     };
@@ -1389,6 +1410,190 @@ describe("estimatedPomodoros bounds and split guards", () => {
     ).rejects.toThrow("Task has already been divided");
     expect(ctx.db.insert).toHaveBeenCalledTimes(MAX_ESTIMATED_POMODOROS);
     expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("auth-first ordering, uniform authorization errors, and getPomotaskTask ID normalization", () => {
+  type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
+  const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+
+  function createSpyDb(docs: Record<string, { table: string; doc: Record<string, unknown> }>) {
+    const entries = new Map(Object.entries(docs));
+    return {
+      get: vi.fn(async (id: string) => entries.get(id)?.doc ?? null),
+      patch: vi.fn(async () => undefined),
+      insert: vi.fn(async () => "sub-1"),
+      delete: vi.fn(async () => undefined),
+      normalizeId: vi.fn((tableName: string, id: string) =>
+        entries.get(id)?.table === tableName ? id : null,
+      ),
+    };
+  }
+
+  function makeAuthCtx(
+    db: ReturnType<typeof createSpyDb>,
+    userId: string | null,
+  ) {
+    return {
+      auth: {
+        getUserIdentity: vi.fn(async () =>
+          userId ? { subject: `${userId}|session-1` } : null,
+        ),
+      },
+      db,
+    };
+  }
+
+  it("rejects unauthenticated calls to updatePomotaskTask, deletePomotaskTask, and splitPomotaskTask with Not authenticated without calling db.get", async () => {
+    const db = createSpyDb({
+      "tasks:victim-task-1": {
+        table: "tasks",
+        doc: {
+          _id: "tasks:victim-task-1",
+          projectId: "proj-1",
+          ownerUserId: "user-victim",
+          title: "Victim Task",
+          type: "pomotask",
+          status: "pending",
+          estimatedPomodoros: 3,
+        },
+      },
+    });
+    const unauthCtx = makeAuthCtx(db, null);
+
+    for (const taskId of ["tasks:missing-task-id", "tasks:victim-task-1"]) {
+      await expect(
+        handlerOf(updatePomotaskTask)(unauthCtx, { taskId, title: "probe" }),
+      ).rejects.toThrow("Not authenticated");
+      await expect(
+        handlerOf(deletePomotaskTask)(unauthCtx, { taskId }),
+      ).rejects.toThrow("Not authenticated");
+      await expect(
+        handlerOf(splitPomotaskTask)(unauthCtx, { taskId }),
+      ).rejects.toThrow("Not authenticated");
+    }
+
+    expect(db.get).not.toHaveBeenCalled();
+    expect(db.patch).not.toHaveBeenCalled();
+    expect(db.delete).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it("returns uniform Not authorized error to authenticated non-owners for both missing and foreign task IDs", async () => {
+    const db = createSpyDb({
+      "tasks:victim-task-1": {
+        table: "tasks",
+        doc: {
+          _id: "tasks:victim-task-1",
+          projectId: "proj-1",
+          ownerUserId: "user-victim",
+          title: "Victim Task",
+          type: "pomotask",
+          status: "pending",
+          estimatedPomodoros: 3,
+        },
+      },
+    });
+    const attackerCtx = makeAuthCtx(db, "user-attacker");
+
+    for (const taskId of ["tasks:missing-task-id", "tasks:victim-task-1"]) {
+      await expect(
+        handlerOf(updatePomotaskTask)(attackerCtx, { taskId, title: "probe" }),
+      ).rejects.toThrow("Not authorized");
+      await expect(
+        handlerOf(deletePomotaskTask)(attackerCtx, { taskId }),
+      ).rejects.toThrow("Not authorized");
+      await expect(
+        handlerOf(splitPomotaskTask)(attackerCtx, { taskId }),
+      ).rejects.toThrow("Not authorized");
+    }
+
+    expect(db.patch).not.toHaveBeenCalled();
+    expect(db.delete).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it("getPomotaskTask returns null without calling db.get when unauthenticated", async () => {
+    const db = createSpyDb({
+      "tasks:victim-task-1": {
+        table: "tasks",
+        doc: {
+          _id: "tasks:victim-task-1",
+          ownerUserId: "user-victim",
+          type: "pomotask",
+          title: "Victim Task",
+        },
+      },
+    });
+    const unauthCtx = makeAuthCtx(db, null);
+
+    expect(
+      await handlerOf(getPomotaskTask)(unauthCtx, {
+        taskId: "tasks:victim-task-1",
+      }),
+    ).toBeNull();
+    expect(db.normalizeId).not.toHaveBeenCalled();
+    expect(db.get).not.toHaveBeenCalled();
+  });
+
+  it("getPomotaskTask returns null without calling db.get for empty, skip, malformed, or cross-table IDs", async () => {
+    const db = createSpyDb({
+      "agents:attacker-agent-1": {
+        table: "agents",
+        doc: {
+          _id: "agents:attacker-agent-1",
+          ownerUserId: "user-attacker",
+          type: "pomotask",
+          name: "Disguised Agent",
+        },
+      },
+      "tasks:attacker-task-1": {
+        table: "tasks",
+        doc: {
+          _id: "tasks:attacker-task-1",
+          ownerUserId: "user-attacker",
+          type: "pomotask",
+          title: "Owned Task",
+        },
+      },
+    });
+    const attackerCtx = makeAuthCtx(db, "user-attacker");
+
+    for (const badId of [
+      "",
+      "skip",
+      "not-an-id",
+      "agents:attacker-agent-1",
+    ]) {
+      expect(
+        await handlerOf(getPomotaskTask)(attackerCtx, { taskId: badId }),
+      ).toBeNull();
+    }
+    expect(db.normalizeId).toHaveBeenCalledTimes(2);
+    expect(db.normalizeId).toHaveBeenNthCalledWith(1, "tasks", "not-an-id");
+    expect(db.normalizeId).toHaveNthReturnedWith(1, null);
+    expect(db.normalizeId).toHaveBeenNthCalledWith(
+      2,
+      "tasks",
+      "agents:attacker-agent-1",
+    );
+    expect(db.normalizeId).toHaveNthReturnedWith(2, null);
+    expect(db.get).not.toHaveBeenCalled();
+
+    // Valid owned tasks ID succeeds
+    const ownedTask = await handlerOf(getPomotaskTask)(attackerCtx, {
+      taskId: "tasks:attacker-task-1",
+    });
+    expect(ownedTask).toMatchObject({
+      _id: "tasks:attacker-task-1",
+      title: "Owned Task",
+    });
+    expect(db.normalizeId).toHaveBeenCalledWith(
+      "tasks",
+      "tasks:attacker-task-1",
+    );
+    expect(db.get).toHaveBeenCalledTimes(1);
+    expect(db.get).toHaveBeenCalledWith("tasks:attacker-task-1");
   });
 });
 

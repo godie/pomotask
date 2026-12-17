@@ -6,7 +6,7 @@ import {
 import { createSession } from "@/db/sessions";
 import { convex, isConvexConfigured } from "@/lib/convex";
 import { api } from "../../convex/_generated/api";
-import type { Doc, Id } from "../../convex/_generated/dataModel";
+import type { Id } from "../../convex/_generated/dataModel";
 
 export type PomodoroDataSource = "dexie" | "convex" | "unknown";
 
@@ -83,9 +83,9 @@ export async function markTaskInProgress(taskId: string): Promise<void> {
   }
   try {
     if (source === "convex") {
-      const task = (await convex.query(api.tasks.getPomotaskTask, {
+      const task = await convex.query(api.tasks.getPomotaskTask, {
         taskId: taskId as Id<"tasks">,
-      })) as Doc<"tasks"> | null;
+      });
       if (task?.status !== "pending" && task?.status !== "completed") return;
       await convex.mutation(api.tasks.updatePomotaskTask, {
         taskId: taskId as Id<"tasks">,
