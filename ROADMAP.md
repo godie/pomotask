@@ -240,7 +240,7 @@
 - [x] **8.1** Create `src/lib/convex.ts` — Convex client initialization
 - [x] **8.2** Create Convex schema (`convex/schema.ts`) with auth tables
 - [ ] **8.3** Implement Convex mutations and queries for projects and tasks (backend sync)
-- [ ] **8.4** Implement Convex Auth (see `docs/convex-auth-tareas.md`)
+- [ ] **8.4** Implement Convex Auth (see `docs/archive/convex-auth-tareas.md`)
 - [ ] **8.5** Implement sync logic between IndexedDB and Convex
 - [ ] **8.6** Implement Convex watchdog and crons
 - [ ] **8.7** Integrate ConvexProvider in frontend
