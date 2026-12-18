@@ -52,9 +52,10 @@ describe("RootLayout", () => {
     secondsLeft: number;
     mode: string;
   }) => {
-    (useTimerStore as any).mockImplementation((selector?: (s: any) => any) =>
-      selector ? selector(state) : state,
-    );
+    (useTimerStore as any).mockImplementation((selector?: (s: any) => any) => {
+      const store = { ...state, setDataSource: vi.fn() };
+      return selector ? selector(store) : store;
+    });
   };
 
   it("renders nav with Timer, Projects, Tasks links", async () => {

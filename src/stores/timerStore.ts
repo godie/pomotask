@@ -8,9 +8,18 @@ import {
   durationForMode,
 } from "@/lib/pomodoro";
 import {
+  initialPomodoroDataSource,
+  type PomodoroDataSource,
+} from "@/lib/dataSourceConfig";
+import {
   markTaskInProgress,
   recordCompletedPomodoro,
 } from "@/lib/pomodoroRecorder";
+
+export interface PendingPomodoroRecord {
+  taskId: string | null;
+  data: { startedAt: number; durationSeconds: number };
+}
 
 type TimerMode = "focus" | "short_break" | "long_break";
 export type TimerStatus = "idle" | "running" | "paused" | "break";
@@ -35,6 +44,10 @@ interface TimerState {
   activeTaskId: string | null;
   /** Timestamp (ms) of the last tick — used for recovery after page refresh */
   lastTickAt: number | null;
+  dataSource: PomodoroDataSource;
+  pendingRecords: PendingPomodoroRecord[];
+  pendingMarks: string[];
+  setDataSource: (next: PomodoroDataSource) => void;
   start: () => void;
   pause: () => void;
   resume: () => void;
@@ -57,24 +70,10 @@ const initialTimerFields = {
   pomodorosCompleted: 0,
   activeTaskId: null as string | null,
   lastTickAt: null as number | null,
+  dataSource: initialPomodoroDataSource(),
+  pendingRecords: [] as PendingPomodoroRecord[],
+  pendingMarks: [] as string[],
 };
-
-let timerInterval: ReturnType<typeof setInterval> | null = null;
-
-/** Start or restart the timer interval (module-scoped, only one at a time) */
-function ensureInterval(get: () => TimerState) {
-  if (timerInterval) return;
-  timerInterval = setInterval(() => {
-    get().tick();
-  }, 1000);
-}
-
-function clearTimerInterval() {
-  if (timerInterval) {
-    clearInterval(timerInterval);
-    timerInterval = null;
-  }
-}
 
 /** Resume a running timer after persist hydration or page refresh. */
 export function recoverRunningTimerAfterHydration(
@@ -100,7 +99,6 @@ export function recoverRunningTimerAfterHydration(
     secondsLeft,
     lastTickAt: Date.now(),
   });
-  ensureInterval(() => useTimerStore.getState());
 }
 
 const playBeep = () => {
@@ -144,9 +142,14 @@ export const useTimerStore = create<TimerState>()(
           lastTickAt: Date.now(),
           blockFocusSeconds: get().focusSeconds,
         });
-        const { activeTaskId } = get();
-        if (activeTaskId) void markTaskInProgress(activeTaskId);
-        ensureInterval(get);
+        const { activeTaskId, dataSource } = get();
+        if (activeTaskId) {
+          void markTaskInProgress(dataSource, activeTaskId).then((result) => {
+            if (result !== "recorded") {
+              set((s) => ({ pendingMarks: [...s.pendingMarks, activeTaskId] }));
+            }
+          });
+        }
       },
       pause: () => {
         if (get().status !== "running") return;
@@ -155,7 +158,6 @@ export const useTimerStore = create<TimerState>()(
       resume: () => {
         if (get().status !== "paused") return;
         set({ status: "running", lastTickAt: Date.now() });
-        ensureInterval(get);
       },
       tick: () => {
         const { status, secondsLeft, lastTickAt } = get();
@@ -195,10 +197,20 @@ export const useTimerStore = create<TimerState>()(
             // Math.max guards legacy in-flight timers whose persisted
             // blockFocusSeconds predates a longer block (secondsLeft can exceed it).
             const elapsedSeconds = Math.max(0, blockFocusSeconds - secondsLeft);
-            await recordCompletedPomodoro(activeTaskId, {
+            const data = {
               startedAt: Date.now() - elapsedSeconds * 1000,
               durationSeconds: elapsedSeconds,
-            });
+            };
+            const result = await recordCompletedPomodoro(
+              get().dataSource,
+              activeTaskId,
+              data,
+            );
+            if (result !== "recorded") {
+              set((s) => ({
+                pendingRecords: [...s.pendingRecords, { taskId: activeTaskId, data }],
+              }));
+            }
           }
 
           const nextCompleted = completed ? pomodorosCompleted + 1 : pomodorosCompleted;
@@ -232,7 +244,32 @@ export const useTimerStore = create<TimerState>()(
           secondsLeft: durationForMode(s.mode, s),
           lastTickAt: null,
         });
-        clearTimerInterval();
+      },
+      setDataSource: (next) => {
+        set({ dataSource: next });
+        if (next === "unknown") return;
+        const { pendingRecords, pendingMarks } = get();
+        if (pendingRecords.length === 0 && pendingMarks.length === 0) return;
+        set({ pendingRecords: [], pendingMarks: [] });
+        void Promise.all([
+          ...pendingRecords.map((r) =>
+            recordCompletedPomodoro(next, r.taskId, r.data),
+          ),
+          ...pendingMarks.map((id) => markTaskInProgress(next, id)),
+        ]).then((results) => {
+          const failedRecords = pendingRecords.filter(
+            (_, i) => results[i] !== "recorded",
+          );
+          const failedMarks = pendingMarks.filter(
+            (_, i) => results[pendingRecords.length + i] !== "recorded",
+          );
+          if (failedRecords.length || failedMarks.length) {
+            set((s) => ({
+              pendingRecords: [...failedRecords, ...s.pendingRecords],
+              pendingMarks: [...failedMarks, ...s.pendingMarks],
+            }));
+          }
+        });
       },
       setActiveTask: (taskId) => {
         set({ activeTaskId: taskId });
@@ -275,6 +312,7 @@ export const useTimerStore = create<TimerState>()(
         pomodorosCompleted: state.pomodorosCompleted,
         activeTaskId: state.activeTaskId,
         lastTickAt: state.lastTickAt,
+        dataSource: state.dataSource,
       }),
     },
   ),

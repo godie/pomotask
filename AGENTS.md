@@ -72,6 +72,7 @@ ESLint enforces these directions. An import that is not listed as allowed is a l
 - A session can exist without a task. A task can receive more Pomodoros after being completed; starting it reopens it to `in_progress`.
 - Estimates are integers from 1 to 10. Estimates above 5 offer a split into two tasks.
 - A task may belong to a project or be standalone.
+- The timer interval is React-scoped via `useTimerTicker`, not a module singleton. The recorder takes the data source explicitly; dropped writes are queued in the store and replayed when the source resolves.
 
 ## Workflow
 
