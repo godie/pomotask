@@ -66,6 +66,22 @@ React 18, Vite 8, TypeScript strict, TanStack Router/Query/Form, Zustand 5 with 
 4. Run the full local gate before pushing: `pnpm lint`, `pnpm typecheck`, `pnpm doctor:react`, `pnpm test:run`, and `pnpm build` when the build path changed.
 5. Keep commits small and conventional. The pre-commit hook runs lint-staged, React Doctor, and the full coverage suite; commit-msg runs commitlint.
 
+## Parallel agents and worktrees
+
+Use one worktree and one branch per task or agent. Do not have two agents edit the same checkout: `package.json`, `.github/workflows/ci.yml`, `AGENTS.md` and `src/routes/__root.tsx` are common collision points.
+
+```bash
+git worktree add ../Pomotask-<task> -b <branch> origin/main
+# work in ../Pomotask-<task>
+git push -u origin <branch>
+gh pr create --base main --head <branch>
+# after CI is green: squash-merge the PR, then clean up
+git worktree remove ../Pomotask-<task>
+git branch -D <branch>
+```
+
+`main` is protected: a PR must pass `Lint & Type Check`, `Unit Tests`, `Auth E2E (dev Convex)` and `Build` before it can merge. Never push directly to `main`.
+
 ## Commands
 
 ```bash
