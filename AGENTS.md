@@ -53,7 +53,7 @@ ESLint enforces these directions. An import that is not listed as allowed is a l
 ## Rules
 
 1. **TDD is mandatory.** Write a failing test first, then the minimum implementation, then refactor with tests green. Never commit a red test.
-2. **No `any` in production code.** ESLint blocks it. Use explicit types, `unknown`, generics, or inference. Generated `src/routeTree.gen.ts` is excluded; do not edit it by hand.
+2. **No `any` or `@ts-expect-error` in production code.** ESLint blocks `any`; a test guards against suppressions. Generated `src/routeTree.gen.ts` and test files are the only exceptions. Zod schemas work directly as TanStack Form validators; no adapter is needed.
 3. **Offline-first is a contract.** Without `VITE_CONVEX_URL` the app must work fully from Dexie. With Convex and an authenticated user, both recording paths must stay consistent.
 4. **Auth is optional.** Unauthenticated queries return `null`/`[]`; unauthenticated mutations throw. Guest mode never requires login.
 5. **Mobile-first.** Views must remain usable on small screens.
