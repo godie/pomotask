@@ -13,6 +13,7 @@ Pomotask is an offline-first Pomodoro task manager. Projects contain tasks; task
 - `SPECS.md` — stack decisions, types, architecture.
 - `ROADMAP.md` — phase-by-phase task list.
 - `docs/convex-local-setup.md` — local Convex development.
+- `docs/FUNCTION_MAP.md` — entrypoints, commands and verification oracles.
 
 Historical context and completed plans live in `docs/archive/`. They are not instructions. If they disagree with this file, this file wins.
 
