@@ -4,29 +4,32 @@ import { Timer, Layers, ListTodo, Download } from "lucide-react";
 // import { TanStackRouterDevtools } from "@tanstack/router-devtools";
 import { HeaderMiniTimer } from "@/components/timer/HeaderMiniTimer";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
+import { useTimerTicker } from "@/hooks/useTimerTicker";
 import { NotFound } from "@/components/ui/NotFound";
 import { AuthNav } from "@/components/auth/AuthNav";
 import { PixcompBadge } from "@/components/ui/PixcompBadge";
 import { VersionIndicator } from "@/components/ui/VersionIndicator";
 import { useConvexAuth } from "convex/react";
 import { isConvexConfigured } from "@/lib/convex";
-import { setPomodoroDataSource } from "@/lib/pomodoroRecorder";
+import { useTimerStore } from "@/stores/timerStore";
 
 export function RootLayout() {
   const { isInstallable, install } = usePWAInstall();
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
+  const setDataSource = useTimerStore((s) => s.setDataSource);
+  useTimerTicker();
   useEffect(() => {
     // Configuration first: offline builds are "dexie" even while auth loads.
-    // When configured, auth-unresolved stays "unknown" so refresh-recovery
-    // drops instead of guessing Dexie (see pomodoroRecorder).
+    // When configured, auth-unresolved stays "unknown" so recovery records are
+    // queued in the store until the source resolves.
     if (!isConvexConfigured) {
-      setPomodoroDataSource("dexie");
+      setDataSource("dexie");
     } else if (isAuthLoading) {
-      setPomodoroDataSource("unknown");
+      setDataSource("unknown");
     } else {
-      setPomodoroDataSource(isAuthenticated ? "convex" : "dexie");
+      setDataSource(isAuthenticated ? "convex" : "dexie");
     }
-  }, [isAuthenticated, isAuthLoading]);
+  }, [isAuthenticated, isAuthLoading, setDataSource]);
 
   return (
     <div className="min-h-screen bg-background text-foreground font-body">

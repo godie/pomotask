@@ -19,7 +19,6 @@ vi.mock("@/lib/convex", () => ({
 import {
   markTaskInProgress,
   recordCompletedPomodoro,
-  setPomodoroDataSource,
 } from "@/lib/pomodoroRecorder";
 import { getTaskById, incrementRealPomodoros, updateTask } from "@/db/tasks";
 import { createSession } from "@/db/sessions";
@@ -29,8 +28,7 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("pomodoroRecorder", () => {
   it("records to Dexie in dexie mode", async () => {
-    setPomodoroDataSource("dexie");
-    await recordCompletedPomodoro("task-1", {
+    await recordCompletedPomodoro("dexie", "task-1", {
       startedAt: 1000,
       durationSeconds: 1500,
     });
@@ -42,8 +40,7 @@ describe("pomodoroRecorder", () => {
   });
 
   it("records to Convex in convex mode", async () => {
-    setPomodoroDataSource("convex");
-    await recordCompletedPomodoro("task-1", {
+    await recordCompletedPomodoro("convex", "task-1", {
       startedAt: 1000,
       durationSeconds: 1500,
     });
@@ -55,8 +52,7 @@ describe("pomodoroRecorder", () => {
   });
 
   it("records a free session (no task) in dexie mode without incrementing", async () => {
-    setPomodoroDataSource("dexie");
-    await recordCompletedPomodoro(null, {
+    await recordCompletedPomodoro("dexie", null, {
       startedAt: 1000,
       durationSeconds: 1500,
     });
@@ -68,8 +64,7 @@ describe("pomodoroRecorder", () => {
 
   it("drops the session without touching either store while source is unknown", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    setPomodoroDataSource("unknown");
-    await recordCompletedPomodoro("task-1", {
+    await recordCompletedPomodoro("unknown", "task-1", {
       startedAt: 1000,
       durationSeconds: 1500,
     });
@@ -82,9 +77,8 @@ describe("pomodoroRecorder", () => {
 
   it("drops the session (no Dexie fallback) when Convex recording fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    setPomodoroDataSource("convex");
     vi.mocked(convex.mutation).mockRejectedValueOnce(new Error("offline"));
-    await recordCompletedPomodoro("task-1", {
+    await recordCompletedPomodoro("convex", "task-1", {
       startedAt: 1000,
       durationSeconds: 1500,
     });
@@ -95,8 +89,7 @@ describe("pomodoroRecorder", () => {
   });
 
   it("records a free session in convex mode without a taskId", async () => {
-    setPomodoroDataSource("convex");
-    await recordCompletedPomodoro(null, {
+    await recordCompletedPomodoro("convex", null, {
       startedAt: 1000,
       durationSeconds: 1500,
     });
@@ -110,24 +103,22 @@ describe("pomodoroRecorder", () => {
 
 describe("markTaskInProgress", () => {
   it("marks a pending Dexie task in_progress", async () => {
-    setPomodoroDataSource("dexie");
     vi.mocked(getTaskById).mockResolvedValue({
       id: "task-1",
       status: "pending",
     } as never);
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("dexie", "task-1");
     expect(updateTask).toHaveBeenCalledWith("task-1", {
       status: "in_progress",
     });
   });
 
   it("reopens a completed task to in_progress", async () => {
-    setPomodoroDataSource("dexie");
     vi.mocked(getTaskById).mockResolvedValue({
       id: "task-1",
       status: "completed",
     } as never);
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("dexie", "task-1");
     expect(updateTask).toHaveBeenCalledWith("task-1", {
       status: "in_progress",
       completedAt: undefined,
@@ -135,29 +126,26 @@ describe("markTaskInProgress", () => {
   });
 
   it("leaves a divided task untouched", async () => {
-    setPomodoroDataSource("dexie");
     vi.mocked(getTaskById).mockResolvedValue({
       id: "task-1",
       status: "divided",
     } as never);
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("dexie", "task-1");
     expect(updateTask).not.toHaveBeenCalled();
   });
 
   it("leaves an in_progress task untouched", async () => {
-    setPomodoroDataSource("dexie");
     vi.mocked(getTaskById).mockResolvedValue({
       id: "task-1",
       status: "in_progress",
     } as never);
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("dexie", "task-1");
     expect(updateTask).not.toHaveBeenCalled();
   });
 
   it("warns and no-ops while source is unknown", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    setPomodoroDataSource("unknown");
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("unknown", "task-1");
     expect(warn).toHaveBeenCalled();
     expect(getTaskById).not.toHaveBeenCalled();
     expect(updateTask).not.toHaveBeenCalled();
@@ -167,11 +155,10 @@ describe("markTaskInProgress", () => {
   });
 
   it("marks a pending Convex task in_progress", async () => {
-    setPomodoroDataSource("convex");
     vi.mocked(convex.query).mockResolvedValue({
       status: "pending",
     } as never);
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("convex", "task-1");
     expect(convex.query).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ taskId: "task-1" }),
@@ -184,11 +171,10 @@ describe("markTaskInProgress", () => {
   });
 
   it("leaves a divided Convex task untouched", async () => {
-    setPomodoroDataSource("convex");
     vi.mocked(convex.query).mockResolvedValue({
       status: "divided",
     } as never);
-    await markTaskInProgress("task-1");
+    await markTaskInProgress("convex", "task-1");
     expect(convex.mutation).not.toHaveBeenCalled();
     expect(updateTask).not.toHaveBeenCalled();
   });
@@ -196,7 +182,7 @@ describe("markTaskInProgress", () => {
 
 // Must stay last in this file: it resets the module registry.
 describe("pomodoroRecorder — offline default", () => {
-  it("defaults to dexie before any setPomodoroDataSource call when convex is not configured", async () => {
+  it("initializes the source to dexie when convex is not configured", async () => {
     vi.resetModules();
     const mutation = vi.fn().mockResolvedValue("unused");
     vi.doMock("@/lib/convex", () => ({
@@ -204,10 +190,13 @@ describe("pomodoroRecorder — offline default", () => {
       isConvexConfigured: false,
     }));
     try {
+      const config = await import("@/lib/dataSourceConfig");
+      const source = config.initialPomodoroDataSource();
+      expect(source).toBe("dexie");
       const fresh = await import("@/lib/pomodoroRecorder");
       const tasksMock = await import("@/db/tasks");
       const sessionsMock = await import("@/db/sessions");
-      await fresh.recordCompletedPomodoro("task-1", {
+      await fresh.recordCompletedPomodoro(source, "task-1", {
         startedAt: 1000,
         durationSeconds: 1500,
       });
@@ -235,12 +224,11 @@ describe("pomodoroRecorder — offline default", () => {
       const fresh = await import("@/lib/pomodoroRecorder");
       const tasksMock = await import("@/db/tasks");
       const sessionsMock = await import("@/db/sessions");
-      fresh.setPomodoroDataSource("convex");
-      await fresh.recordCompletedPomodoro("task-1", {
+      await fresh.recordCompletedPomodoro("convex", "task-1", {
         startedAt: 1000,
         durationSeconds: 1500,
       });
-      await fresh.markTaskInProgress("task-1");
+      await fresh.markTaskInProgress("convex", "task-1");
       expect(warn).toHaveBeenCalled();
       expect(tasksMock.incrementRealPomodoros).not.toHaveBeenCalled();
       expect(tasksMock.getTaskById).not.toHaveBeenCalled();

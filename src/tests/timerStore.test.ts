@@ -16,9 +16,8 @@ import {
 } from "@/lib/pomodoroRecorder";
 
 vi.mock("@/lib/pomodoroRecorder", () => ({
-  recordCompletedPomodoro: vi.fn().mockResolvedValue(undefined),
-  setPomodoroDataSource: vi.fn(),
-  markTaskInProgress: vi.fn().mockResolvedValue(undefined),
+  recordCompletedPomodoro: vi.fn().mockResolvedValue("recorded"),
+  markTaskInProgress: vi.fn().mockResolvedValue("recorded"),
 }));
 
 // Reset Zustand store between tests
@@ -30,6 +29,7 @@ beforeEach(() => {
   useTimerStore.setState({
     status: "idle",
     mode: "focus",
+    dataSource: "dexie",
     secondsLeft: FOCUS_DURATION,
     focusSeconds: FOCUS_DURATION,
     shortBreakSeconds: SHORT_BREAK,
@@ -99,7 +99,7 @@ describe("timerStore — start / pause / resume", () => {
       result.current.resume();
     });
     act(() => {
-      vi.advanceTimersByTime(1000);
+      result.current.tick();
     });
     expect(result.current.secondsLeft).toBe(99);
   });
@@ -218,7 +218,7 @@ describe("timerStore — refresh recovery", () => {
     });
     expect(result.current.secondsLeft).toBe(90);
     act(() => {
-      vi.advanceTimersByTime(1000);
+      result.current.tick();
     });
     expect(result.current.secondsLeft).toBe(89);
   });
@@ -235,7 +235,7 @@ describe("timerStore — refresh recovery", () => {
     });
     expect(result.current.secondsLeft).toBe(60);
     act(() => {
-      vi.advanceTimersByTime(1000);
+      result.current.tick();
     });
     expect(result.current.secondsLeft).toBe(59);
   });
@@ -266,7 +266,7 @@ describe("timerStore — side effects", () => {
       useTimerStore.setState({ activeTaskId: "task-1", status: "idle" });
       result.current.start();
     });
-    expect(markTaskInProgress).toHaveBeenCalledWith("task-1");
+    expect(markTaskInProgress).toHaveBeenCalledWith("dexie", "task-1");
     act(() => {
       result.current.pause();
       result.current.resume();
@@ -287,9 +287,38 @@ describe("timerStore — side effects", () => {
     });
 
     expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "dexie",
       "task-1",
       expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
     );
+  });
+
+  it("queues a dropped record and replays it when the source resolves", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    vi.mocked(recordCompletedPomodoro).mockResolvedValueOnce("dropped-unknown");
+    act(() => {
+      useTimerStore.setState({
+        mode: "focus",
+        activeTaskId: "task-1",
+        secondsLeft: 0,
+        status: "running",
+      });
+    });
+    await act(async () => {
+      await result.current.skip(true);
+    });
+    expect(result.current.pendingRecords).toHaveLength(1);
+
+    vi.mocked(recordCompletedPomodoro).mockResolvedValue("recorded");
+    await act(async () => {
+      result.current.setDataSource("dexie");
+    });
+    expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "dexie",
+      "task-1",
+      expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
+    );
+    expect(result.current.pendingRecords).toHaveLength(0);
   });
 
   it("records the block's duration when focusSeconds changes mid-run", async () => {
@@ -309,6 +338,7 @@ describe("timerStore — side effects", () => {
       await result.current.skip(true);
     });
     expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "dexie",
       "task-1",
       expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
     );
@@ -397,6 +427,7 @@ describe("timerStore — legacy block duration clamp", () => {
       await result.current.skip(true);
     });
     expect(recordCompletedPomodoro).toHaveBeenCalledWith(
+      "dexie",
       "task-1",
       expect.objectContaining({ durationSeconds: 0 }),
     );

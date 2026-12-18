@@ -227,7 +227,6 @@ describe("Timer store granular selector render isolation", () => {
     for (let i = 0; i < 5; i++) {
       act(() => {
         vi.advanceTimersByTime(1000);
-        useTimerStore.getState().tick();
       });
     }
 

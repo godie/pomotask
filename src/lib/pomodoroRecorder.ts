@@ -3,34 +3,30 @@ import {
   markCloudTaskInProgress,
   recordCloudPomodoro,
 } from "@/lib/cloudPomodoroStore";
+import type { PomodoroDataSource } from "@/lib/dataSourceConfig";
 import {
   markLocalTaskInProgress,
   recordLocalPomodoro,
 } from "@/lib/localPomodoroStore";
 
-export type PomodoroDataSource = "dexie" | "convex" | "unknown";
+export type { PomodoroDataSource } from "@/lib/dataSourceConfig";
 
-// shortcut: module-level source set by __root's auth effect; the timer store
-// runs outside React. Initial source comes from configuration: unconfigured
-// (offline) builds start at "dexie" so pre-effect refresh-recovery records
-// locally as before, while configured builds start "unknown" and drop records
-// until auth resolves rather than guessing Dexie with a cloud taskId.
-// Upgrade: queue pending records until the source resolves, or pass source
-// explicitly if a second store/consumer appears.
-let source: PomodoroDataSource = isCloudConfigured() ? "unknown" : "dexie";
-export function setPomodoroDataSource(next: PomodoroDataSource): void {
-  source = next;
-}
+export type PomodoroWriteResult =
+  | "recorded"
+  | "dropped-unknown"
+  | "dropped-unconfigured"
+  | "failed";
+
+type RecordData = { startedAt: number; durationSeconds: number };
 
 export async function recordCompletedPomodoro(
+  source: PomodoroDataSource,
   taskId: string | null,
-  data: { startedAt: number; durationSeconds: number },
-): Promise<void> {
+  data: RecordData,
+): Promise<PomodoroWriteResult> {
   if (source === "unknown") {
-    // shortcut: unknown source drops this session (warn only) instead of
-    // guessing Dexie, which would lose cloud-task pomodoros; upgrade: retry queue.
     console.warn("Pomodoro data source unknown, session dropped", taskId, data);
-    return;
+    return "dropped-unknown";
   }
   if (source === "convex") {
     if (!isCloudConfigured()) {
@@ -39,41 +35,41 @@ export async function recordCompletedPomodoro(
         taskId,
         data,
       );
-      return;
+      return "dropped-unconfigured";
     }
     try {
       await recordCloudPomodoro(taskId, data);
+      return "recorded";
     } catch (e) {
-      // shortcut: a failed Convex record drops this session (warn only) instead
-      // of writing Dexie, where a cloud task does not exist; upgrade: retry queue.
       console.warn("Convex pomodoro recording failed, session dropped", e);
+      return "failed";
     }
-    return;
   }
   await recordLocalPomodoro(taskId, data);
+  return "recorded";
 }
 
-export async function markTaskInProgress(taskId: string): Promise<void> {
+export async function markTaskInProgress(
+  source: PomodoroDataSource,
+  taskId: string,
+): Promise<PomodoroWriteResult> {
   if (source === "unknown") {
-    // shortcut: unknown source no-ops (warn only) instead of guessing Dexie,
-    // which would miss cloud tasks; upgrade: retry once source resolves.
     console.warn("Pomodoro data source unknown, task not marked", taskId);
-    return;
+    return "dropped-unknown";
   }
   if (source === "convex" && !isCloudConfigured()) {
     console.warn(
       "Pomodoro source is convex but Convex is not configured, task not marked",
       taskId,
     );
-    return;
+    return "dropped-unconfigured";
   }
   try {
-    if (source === "convex") {
-      await markCloudTaskInProgress(taskId);
-    } else {
-      await markLocalTaskInProgress(taskId);
-    }
+    if (source === "convex") await markCloudTaskInProgress(taskId);
+    else await markLocalTaskInProgress(taskId);
+    return "recorded";
   } catch (e) {
     console.warn("markTaskInProgress failed", e);
+    return "failed";
   }
 }
