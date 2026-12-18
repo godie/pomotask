@@ -15,7 +15,12 @@ export default mergeConfig(
       coverage: {
         provider: 'v8',
         reporter: ['text', 'json', 'html'],
-        include: ['src/lib/pomodoro.ts', 'src/stores/timerStore.ts'],
+        include: [
+          'src/lib/**/*.ts',
+          'src/hooks/**/*.ts',
+          'src/stores/**/*.ts',
+          'src/db/**/*.ts',
+        ],
         exclude: [
           'node_modules/',
           'dist/',
@@ -27,10 +32,10 @@ export default mergeConfig(
           '**/*.spec.ts',
         ],
         thresholds: {
-          lines: 60,
-          functions: 60,
-          branches: 50,
-          statements: 60,
+          lines: 75,
+          functions: 75,
+          branches: 70,
+          statements: 75,
         },
       },
     },

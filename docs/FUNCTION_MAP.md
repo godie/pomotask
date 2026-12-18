@@ -78,5 +78,5 @@ Never write values of these variables into the repo or into PR comments.
 
 ## Known oracles gaps
 
-- Coverage thresholds measure only a subset of modules (see issue #79).
+- Coverage now includes `src/lib/**`, `src/hooks/**`, `src/stores/**` and `src/db/**` with thresholds 75/75/70/75; `convex/**` is typechecked and linted but not coverage-instrumented.
 - `pnpm verify:agent` wraps the E2E portion with an isolated port and artifact directory; the remaining commands above are still manual.
