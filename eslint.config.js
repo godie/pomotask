@@ -4,6 +4,13 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
+const noDirectUseQuery = {
+  name: 'convex/react',
+  importNames: ['useQuery'],
+  message:
+    'Use useConvexQueryWhenActive from "@/hooks/useConvexQueryWhenActive" instead of importing useQuery directly from "convex/react".',
+}
+
 export default tseslint.config(
   {
     ignores: [
@@ -72,17 +79,71 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': [
         'error',
-        {
-          paths: [
-            {
-              name: 'convex/react',
-              importNames: ['useQuery'],
-              message:
-                'Use useConvexQueryWhenActive from "@/hooks/useConvexQueryWhenActive" instead of importing useQuery directly from "convex/react".',
-            },
-          ],
-        },
+        { paths: [noDirectUseQuery] },
       ],
+    },
+  },
+  // Layer boundaries: see AGENTS.md "Import boundaries".
+  {
+    files: ['src/components/**/*.{ts,tsx}'],
+    ignores: ['src/tests/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [noDirectUseQuery],
+        patterns: ['@/db/*', '**/_generated/*'],
+      }],
+    },
+  },
+  {
+    files: ['src/db/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [noDirectUseQuery],
+        patterns: [
+          '@/components/*', '@/hooks/*', '@/stores/*', '@/lib/convex',
+          '**/_generated/*',
+        ],
+      }],
+    },
+  },
+  {
+    files: ['src/lib/**/*.ts'],
+    ignores: ['src/lib/pomodoroRecorder.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [noDirectUseQuery],
+        patterns: ['@/components/*', '@/routes/*'],
+      }],
+    },
+  },
+  {
+    files: ['src/lib/pomodoroRecorder.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [noDirectUseQuery],
+        patterns: ['@/db/*', '@/lib/convex', '**/_generated/*'],
+      }],
+    },
+  },
+  {
+    files: ['src/stores/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [noDirectUseQuery],
+        patterns: ['@/db/*', '@/components/*', '**/_generated/*'],
+      }],
+    },
+  },
+  {
+    files: ['src/types/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [noDirectUseQuery],
+        patterns: [
+          '@/components/*', '@/db/*', '@/hooks/*', '@/lib/*',
+          '@/routes/*', '@/stores/*', 'convex/*', '**/_generated/*',
+        ],
+      }],
     },
   },
   // Relax rules for test files (vi.fn mocking requires any)

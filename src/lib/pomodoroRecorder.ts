@@ -1,12 +1,12 @@
 import {
-  getTaskById,
-  incrementRealPomodoros,
-  updateTask,
-} from "@/db/tasks";
-import { createSession } from "@/db/sessions";
-import { convex, isConvexConfigured } from "@/lib/convex";
-import { api } from "../../convex/_generated/api";
-import type { Id } from "../../convex/_generated/dataModel";
+  isCloudConfigured,
+  markCloudTaskInProgress,
+  recordCloudPomodoro,
+} from "@/lib/cloudPomodoroStore";
+import {
+  markLocalTaskInProgress,
+  recordLocalPomodoro,
+} from "@/lib/localPomodoroStore";
 
 export type PomodoroDataSource = "dexie" | "convex" | "unknown";
 
@@ -17,7 +17,7 @@ export type PomodoroDataSource = "dexie" | "convex" | "unknown";
 // until auth resolves rather than guessing Dexie with a cloud taskId.
 // Upgrade: queue pending records until the source resolves, or pass source
 // explicitly if a second store/consumer appears.
-let source: PomodoroDataSource = isConvexConfigured ? "unknown" : "dexie";
+let source: PomodoroDataSource = isCloudConfigured() ? "unknown" : "dexie";
 export function setPomodoroDataSource(next: PomodoroDataSource): void {
   source = next;
 }
@@ -29,15 +29,11 @@ export async function recordCompletedPomodoro(
   if (source === "unknown") {
     // shortcut: unknown source drops this session (warn only) instead of
     // guessing Dexie, which would lose cloud-task pomodoros; upgrade: retry queue.
-    console.warn(
-      "Pomodoro data source unknown, session dropped",
-      taskId,
-      data,
-    );
+    console.warn("Pomodoro data source unknown, session dropped", taskId, data);
     return;
   }
   if (source === "convex") {
-    if (!isConvexConfigured) {
+    if (!isCloudConfigured()) {
       console.warn(
         "Pomodoro source is convex but Convex is not configured, session dropped",
         taskId,
@@ -46,10 +42,7 @@ export async function recordCompletedPomodoro(
       return;
     }
     try {
-      await convex.mutation(api.tasks.completePomotaskPomodoro, {
-        taskId: (taskId ?? undefined) as Id<"tasks"> | undefined,
-        ...data,
-      });
+      await recordCloudPomodoro(taskId, data);
     } catch (e) {
       // shortcut: a failed Convex record drops this session (warn only) instead
       // of writing Dexie, where a cloud task does not exist; upgrade: retry queue.
@@ -57,14 +50,7 @@ export async function recordCompletedPomodoro(
     }
     return;
   }
-  if (taskId) await incrementRealPomodoros(taskId);
-  await createSession({
-    taskId,
-    startedAt: data.startedAt,
-    completedAt: Date.now(),
-    type: "focus",
-    durationSeconds: data.durationSeconds,
-  });
+  await recordLocalPomodoro(taskId, data);
 }
 
 export async function markTaskInProgress(taskId: string): Promise<void> {
@@ -74,7 +60,7 @@ export async function markTaskInProgress(taskId: string): Promise<void> {
     console.warn("Pomodoro data source unknown, task not marked", taskId);
     return;
   }
-  if (source === "convex" && !isConvexConfigured) {
+  if (source === "convex" && !isCloudConfigured()) {
     console.warn(
       "Pomodoro source is convex but Convex is not configured, task not marked",
       taskId,
@@ -83,23 +69,9 @@ export async function markTaskInProgress(taskId: string): Promise<void> {
   }
   try {
     if (source === "convex") {
-      const task = await convex.query(api.tasks.getPomotaskTask, {
-        taskId: taskId as Id<"tasks">,
-      });
-      if (task?.status !== "pending" && task?.status !== "completed") return;
-      await convex.mutation(api.tasks.updatePomotaskTask, {
-        taskId: taskId as Id<"tasks">,
-        status: "in_progress",
-        ...(task.status === "completed" ? { completedAt: null } : {}),
-      });
-      return;
-    }
-    const task = await getTaskById(taskId);
-    if (task?.status === "pending" || task?.status === "completed") {
-      await updateTask(taskId, {
-        status: "in_progress",
-        ...(task.status === "completed" ? { completedAt: undefined } : {}),
-      });
+      await markCloudTaskInProgress(taskId);
+    } else {
+      await markLocalTaskInProgress(taskId);
     }
   } catch (e) {
     console.warn("markTaskInProgress failed", e);

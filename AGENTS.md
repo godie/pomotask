@@ -35,6 +35,21 @@ React 18, Vite 8, TypeScript strict, TanStack Router/Query/Form, Zustand 5 with 
 | Convex backend   | `convex/` (generated client in `convex/_generated/`) |
 | Scripts          | `scripts/`                                           |
 
+## Import boundaries
+
+ESLint enforces these directions. An import that is not listed as allowed is a lint error.
+
+| From              | May import                                                                          | Must not import                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `src/components/` | `@/lib/*` (except `@/lib/convex`), `@/hooks/*`, `@/stores/*`, `@/types`             | `@/db/*`, `convex/_generated/*`                                                    |
+| `src/hooks/`      | `@/db/*`, `@/lib/*`, `convex/_generated/api`, `@/types`                             | `@/components/*`, `@/routes/*`                                                     |
+| `src/lib/`        | `@/lib/*`, `@/types`, `convex/_generated/*` only in dedicated `*CloudStore` modules | `@/components/*`, `@/routes/*`                                                     |
+| `src/db/`         | `@/db/*`, `@/lib/pomodoro`, `@/lib/query*`, `@/types`                               | `@/components/*`, `@/hooks/*`, `@/stores/*`, `@/lib/convex`, `convex/_generated/*` |
+| `src/stores/`     | `@/lib/*`, `@/types`                                                                | `@/db/*`, `@/components/*`, `convex/_generated/*`                                  |
+| `src/types/`      | nothing from `src/`                                                                 | everything from `src/` and `convex/`                                               |
+
+`src/lib/pomodoroRecorder.ts` is the dispatch layer: it imports only the local and cloud adapters. New dual-path code must follow the same split (`*LocalStore` / `*CloudStore`) instead of importing Dexie, Convex and generated types in one module.
+
 ## Rules
 
 1. **TDD is mandatory.** Write a failing test first, then the minimum implementation, then refactor with tests green. Never commit a red test.
