@@ -101,7 +101,15 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run auth e2e against dev deployment
-        run: E2E_AUTH=1 pnpm exec playwright test src/tests/e2e/auth.spec.ts
+        run: pnpm verify:agent --flow=auth
+
+      - name: Upload verification summary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-agent-auth
+          path: artifacts/verify-agent-*/
+          retention-days: 7
 
   # ─── 3. BUILD + DEPLOY CONVEX ────────────────────────────────────
   build:

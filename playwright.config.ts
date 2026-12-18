@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
-const PORT = 5173;
+const PORT = Number(process.env.E2E_PORT ?? "5173");
 
 // Auth e2e (E2E_AUTH=1) runs against the Convex dev deployment from
 // .env.local; every other spec stays offline with no Convex URL.
