@@ -128,7 +128,7 @@ export function useCreateTask() {
       return createTask(data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
     },
   });
 }
@@ -155,14 +155,14 @@ export function useUpdateTask() {
       return updateTask(id, data);
     },
     onSuccess: (taskOrProjectId) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
       // When Convex path was taken, taskOrProjectId is the projectId string
       // When Dexie path was taken, taskOrProjectId is a Task object
       const projectId = typeof taskOrProjectId === "string"
         ? taskOrProjectId
         : taskOrProjectId?.projectId;
       if (projectId != null) {
-        queryClient.invalidateQueries({
+        void queryClient.invalidateQueries({
           queryKey: queryKeys.tasks.byProject(projectId),
         });
       }
@@ -184,7 +184,7 @@ export function useDeleteTask() {
       return deleteTask(id);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
     },
   });
 }
@@ -203,7 +203,7 @@ export function useSplitTask() {
       return splitTaskInDB(id);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all });
     },
   });
 }

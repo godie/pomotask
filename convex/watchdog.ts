@@ -44,7 +44,7 @@ export const resetStuckTasks = internalMutation({
             ctx.db.insert("taskLogs", {
               taskId: task._id,
               agentId: task.claimedBy,
-              message: `Task marked as failed due to timeout (stuck for > 30 min). Retries: ${newRetryCount}/${task.maxRetries}`,
+              message: `Task marked as failed due to timeout (stuck for > 30 min). Retries: ${String(newRetryCount)}/${String(task.maxRetries)}`,
               level: "error",
               timestamp: now,
             }),
@@ -60,7 +60,7 @@ export const resetStuckTasks = internalMutation({
             ctx.db.insert("taskLogs", {
               taskId: task._id,
               agentId: task.claimedBy,
-              message: `Task reset to pending due to timeout (stuck for > 30 min). Retries: ${newRetryCount}/${task.maxRetries}`,
+              message: `Task reset to pending due to timeout (stuck for > 30 min). Retries: ${String(newRetryCount)}/${String(task.maxRetries)}`,
               level: "warn",
               timestamp: now,
             }),

@@ -157,7 +157,9 @@ export function ProjectsPage() {
               <ProjectCard
                 key={project.id}
                 project={project}
-                onDelete={deleteProject}
+                onDelete={(id) => {
+                  void deleteProject(id);
+                }}
                 onEdit={handleEdit}
                 onAddTask={handleAddTask}
                 taskCount={projectTasks.length}

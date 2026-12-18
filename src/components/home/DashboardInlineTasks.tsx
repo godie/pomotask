@@ -257,9 +257,11 @@ export function DashboardInlineTasks({
           {taskToSplit && (
             <TaskSplitDialog
               task={taskToSplit}
-              onConfirm={async () => {
-                await splitTask(taskToSplit.id);
-                setTaskToSplit(null);
+              onConfirm={() => {
+                void (async () => {
+                  await splitTask(taskToSplit.id);
+                  setTaskToSplit(null);
+                })();
               }}
               onCancel={() => {
                 setTaskToSplit(null);
