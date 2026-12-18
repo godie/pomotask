@@ -128,6 +128,7 @@ Streams: **tasks** (status counts + estimated vs real pomodoros from Convex), **
 ## 📖 Documentation
 
 - [Agent instructions](./AGENTS.md)
+- [Function map / verification oracles](./docs/FUNCTION_MAP.md)
 - [Project audit report](./PROJECT_AUDIT_REPORT.md) — baseline for issues #70–#79
 - [Historical docs](./docs/archive/README.md)
 - [MVP Scope](./MVPSCOPE.md)
