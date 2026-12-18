@@ -44,7 +44,7 @@ export const addComment = mutation({
       if (!agent || !isOwnedBy(agent.ownerUserId, userId)) {
         throw new Error("Not authorized");
       }
-      resolvedAuthorId = String(agent._id ?? normalizedAgentId);
+      resolvedAuthorId = String(agent._id);
     } else {
       throw new Error("Not authorized");
     }

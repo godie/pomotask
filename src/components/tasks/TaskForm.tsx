@@ -237,10 +237,12 @@ export function TaskForm({
           {taskToSplit && (
             <TaskSplitDialog
               task={taskToSplit}
-              onConfirm={async () => {
-                await splitTask(taskToSplit.id);
-                setTaskToSplit(null);
-                onCancel();
+              onConfirm={() => {
+                void (async () => {
+                  await splitTask(taskToSplit.id);
+                  setTaskToSplit(null);
+                  onCancel();
+                })();
               }}
               onCancel={() => {
                 setTaskToSplit(null);

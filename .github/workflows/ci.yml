@@ -33,6 +33,9 @@ jobs:
       - name: TypeScript type check
         run: pnpm typecheck
 
+      - name: Convex type check
+        run: pnpm typecheck:convex
+
       - name: Lint
         run: pnpm lint
 

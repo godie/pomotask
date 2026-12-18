@@ -79,7 +79,7 @@ ESLint enforces these directions. An import that is not listed as allowed is a l
 1. Work on a branch; open a PR against `main`. Squash-merge only after CI is green. Do not commit directly to `main`.
 2. Read the relevant source and test files before editing.
 3. Write one failing test, run it, implement the minimum code, run it again, refactor, run it again.
-4. Run the full local gate before pushing: `pnpm lint`, `pnpm typecheck`, `pnpm doctor:react`, `pnpm test:run`, and `pnpm build` when the build path changed.
+4. Run the full local gate before pushing: `pnpm lint`, `pnpm typecheck`, `pnpm typecheck:convex`, `pnpm doctor:react`, `pnpm test:run`, and `pnpm build` when the build path changed.
 5. Keep commits small and conventional. The pre-commit hook runs lint-staged, React Doctor, and the full coverage suite; commit-msg runs commitlint.
 
 ## Parallel agents and worktrees
@@ -103,8 +103,9 @@ git branch -D <branch>
 ```bash
 pnpm dev                 # Vite dev server on :5173
 pnpm codegen             # offline Convex type generation (no deploy keys)
-pnpm typecheck           # tsc --noEmit
-pnpm lint                # ESLint, zero warnings
+pnpm typecheck           # tsc --noEmit (src)
+pnpm typecheck:convex    # tsc --noEmit -p tsconfig.convex.json
+pnpm lint                # ESLint, zero warnings (incl. convex/)
 pnpm doctor:react        # react-doctor, fails on error diagnostics only
 pnpm test:run            # Vitest + coverage
 pnpm test:e2e            # Playwright, offline-first flows

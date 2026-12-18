@@ -65,16 +65,19 @@ export function TasksPage() {
 
       <TaskList
         tasks={tasks || []}
-        onDelete={deleteTask}
-        onToggleComplete={(task) =>
-          updateTask({
+        onDelete={(id) => {
+          void deleteTask(id);
+        }}
+        onToggleComplete={(task) => {
+          void updateTask({
             id: task.id,
             data: {
               status: task.status === "completed" ? "pending" : "completed",
-              completedAt: task.status === "completed" ? undefined : Date.now(),
+              completedAt:
+                task.status === "completed" ? undefined : Date.now(),
             },
-          })
-        }
+          });
+        }}
       />
     </div>
   );

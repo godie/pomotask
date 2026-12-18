@@ -49,7 +49,9 @@ export function IndexPage() {
         tasks={tasks}
         activeTaskId={activeTaskId}
         setActiveTask={setActiveTask}
-        onToggleComplete={handleToggleComplete}
+        onToggleComplete={(task) => {
+          void handleToggleComplete(task);
+        }}
         onCreateTask={() => {
           setIsCreateOpen(true);
         }}

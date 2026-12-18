@@ -92,7 +92,9 @@ function AuthPage() {
       </h1>
 
       <form
-        onSubmit={handleSubmit}
+        onSubmit={(e) => {
+          void handleSubmit(e);
+        }}
         className="bg-surface border border-outline/20 rounded-2xl p-6 space-y-4"
       >
         <button

@@ -415,7 +415,7 @@ export const splitPomotaskTask = mutation({
       const id = await ctx.db.insert("tasks", {
         projectId: task.projectId,
         ownerUserId: task.ownerUserId,
-        title: `${task.title} (${i + 1}/${total})`,
+        title: `${task.title} (${String(i + 1)}/${String(total)})`,
         type: "pomotask",
         status: "pending",
         waitingForClarification: false,

@@ -70,7 +70,9 @@ export function RootLayout() {
 
           {isInstallable && (
             <button
-              onClick={install}
+              onClick={() => {
+                void install();
+              }}
               className="hidden sm:flex items-center gap-2 bg-secondary/10 border border-secondary/30 px-3 py-1.5 rounded-full text-secondary hover:bg-secondary/20 transition-all text-xs font-label uppercase tracking-widest"
               title="Install App"
             >

@@ -22,7 +22,6 @@ export default tseslint.config(
       'commitlint.config.js',
       'eslint.config.js',
       'convex/_generated/**',
-      'convex/**/*', // Convex runs its own type checking with codegen
     ],
   },
   {
@@ -48,8 +47,8 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error', // BLOCK any type usage
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
-      '@typescript-eslint/no-floating-promises': 'off',
-      '@typescript-eslint/no-misused-promises': 'off',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/no-unsafe-assignment': 'error',
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-call': 'error',
@@ -59,6 +58,17 @@ export default tseslint.config(
       // General rules
       'no-console': ['warn', { allow: ['warn', 'error'] }],
       'prefer-const': 'error',
+    },
+  },
+  // Convex backend uses the Node/Convex runtime, not the browser DOM.
+  {
+    files: ['convex/**/*.ts'],
+    languageOptions: {
+      globals: globals.node,
+      parserOptions: {
+        project: ['./tsconfig.convex.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
   },
   // Allow Route exports in TanStack Router route files
