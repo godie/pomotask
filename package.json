@@ -18,6 +18,7 @@
     "test:e2e:ui": "playwright test --ui",
     "test:ui": "vitest --ui",
     "codegen": "node scripts/generate-convex-types.mjs",
+    "verify:agent": "node scripts/verify-agent.mjs",
     "doctor:react": "react-doctor . --offline -y --fail-on error",
     "prepare": "husky"
   },

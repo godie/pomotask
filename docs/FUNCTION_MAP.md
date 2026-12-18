@@ -6,19 +6,20 @@ Single entrypoint map for agents. Commands are deterministic; inputs and expecte
 
 ### Repository commands
 
-| Purpose                  | Command                          | Notes                                                                 |
-| ------------------------ | -------------------------------- | --------------------------------------------------------------------- |
-| Install dependencies     | `pnpm install --frozen-lockfile` | CI uses this exact form.                                              |
-| Generate Convex types    | `pnpm codegen`                   | Offline generator; no deploy keys. Required after changing `convex/`. |
-| Start app                | `pnpm dev`                       | Vite on `http://localhost:5173`.                                      |
-| Frontend typecheck       | `pnpm typecheck`                 | `tsc --noEmit` over `src/`.                                           |
-| Convex typecheck         | `pnpm typecheck:convex`          | `tsc --noEmit -p tsconfig.convex.json`.                               |
-| Lint                     | `pnpm lint`                      | ESLint, zero warnings, includes `convex/`.                            |
-| React static audit       | `pnpm doctor:react`              | Fails only on error diagnostics.                                      |
-| Unit + integration tests | `pnpm test:run`                  | Vitest with coverage; excludes `src/tests/e2e`.                       |
-| Offline E2E              | `pnpm test:e2e`                  | Playwright; forces `VITE_CONVEX_URL=""`.                              |
-| Auth E2E                 | `pnpm test:e2e:auth`             | Real sign-up/sign-in against the Convex dev deployment.               |
-| Production build         | `pnpm build`                     | `tsc && vite build`; emits `dist/`.                                   |
+| Purpose                  | Command                          | Notes                                                                  |
+| ------------------------ | -------------------------------- | ---------------------------------------------------------------------- |
+| Install dependencies     | `pnpm install --frozen-lockfile` | CI uses this exact form.                                               |
+| Generate Convex types    | `pnpm codegen`                   | Offline generator; no deploy keys. Required after changing `convex/`.  |
+| Start app                | `pnpm dev`                       | Vite on `http://localhost:5173`.                                       |
+| Frontend typecheck       | `pnpm typecheck`                 | `tsc --noEmit` over `src/`.                                            |
+| Convex typecheck         | `pnpm typecheck:convex`          | `tsc --noEmit -p tsconfig.convex.json`.                                |
+| Lint                     | `pnpm lint`                      | ESLint, zero warnings, includes `convex/`.                             |
+| React static audit       | `pnpm doctor:react`              | Fails only on error diagnostics.                                       |
+| Unit + integration tests | `pnpm test:run`                  | Vitest with coverage; excludes `src/tests/e2e`.                        |
+| Offline E2E              | `pnpm test:e2e`                  | Playwright; forces `VITE_CONVEX_URL=""`.                               |
+| Auth E2E                 | `pnpm test:e2e:auth`             | Real sign-up/sign-in against the Convex dev deployment.                |
+| Production build         | `pnpm build`                     | `tsc && vite build`; emits `dist/`.                                    |
+| Isolated agent run       | `pnpm verify:agent --flow=all`   | Free port + per-run `artifacts/verify-agent-*`; writes `summary.json`. |
 
 ### Runtime entrypoints
 
@@ -78,4 +79,4 @@ Never write values of these variables into the repo or into PR comments.
 ## Known oracles gaps
 
 - Coverage thresholds measure only a subset of modules (see issue #79).
-- No single script wraps the full flow yet; this map is the manual contract (see issue #78 for the isolated harness).
+- `pnpm verify:agent` wraps the E2E portion with an isolated port and artifact directory; the remaining commands above are still manual.

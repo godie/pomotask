@@ -46,3 +46,6 @@ test-results/
 # local agent tooling / scratch (installed via stitch agent-skills add)
 /.agents/
 /.superpowers/
+
+# per-run verification artifacts
+/artifacts/
