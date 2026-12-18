@@ -2,16 +2,16 @@
 
 > This file is the source of truth for the AI agent implementing the project.
 > Work tasks IN ORDER. Mark each task as `[x]` when complete before moving on to the next.
-> Read `SPECS.md` and `MVP_SCOPE.md` before starting. Connect to Stitch MCP for design tokens before any UI work.
+> Read `AGENTS.md`, `SPECS.md` and `MVPSCOPE.md` before starting. Connect to Stitch MCP for design tokens before any UI work.
 
 ---
 
 ## 🤖 Agent Instructions
 
-1. **Read first**: `README.md` → `AGENT.md` → `docs/SPECS.md` → `docs/MVP_SCOPE.md`
+1. **Read first**: `AGENTS.md` → `README.md` → `MVPSCOPE.md` → `SPECS.md`
 2. **Design tokens**: Before writing any component, connect to Stitch MCP at `https://stitch.withgoogle.com/projects/6328229122179225454` to get colors, fonts, spacing, and component specs.
 3. **One task at a time**: Complete and verify each task before moving to the next.
-4. **TDD is mandatory**: See `AGENT.md` for the full Red → Green → Refactor workflow. **Every task** follows this cycle. No implementation code without a failing test first.
+4. **TDD is mandatory**: See `AGENTS.md` for the full Red → Green → Refactor workflow. **Every task** follows this cycle. No implementation code without a failing test first.
 5. **Commits**: Commit after each completed phase with a conventional commit message. Never commit failing tests.
 
 ### Per-task checklist (repeat for EVERY task)
