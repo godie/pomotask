@@ -1,5 +1,4 @@
 import { useForm } from "@tanstack/react-form";
-import { zodValidator } from "@tanstack/zod-form-adapter";
 import { z } from "zod";
 import {
   DialogContent,
@@ -40,10 +39,6 @@ export function ProjectForm({
       color: "#ff2d78",
       description: "",
     },
-    /* eslint-disable @typescript-eslint/no-deprecated */
-    // @ts-expect-error - TanStack Form version mismatch
-    validatorAdapter: zodValidator(),
-    /* eslint-enable @typescript-eslint/no-deprecated */
     onSubmit: async ({ value }) => {
       await onSubmit(value);
     },

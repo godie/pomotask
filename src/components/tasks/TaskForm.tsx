@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useForm } from "@tanstack/react-form";
-import { zodValidator } from "@tanstack/zod-form-adapter";
 import { z } from "zod";
 import {
   DialogContent,
@@ -56,10 +55,6 @@ export function TaskForm({
       projectId: null as string | null,
       estimatedPomodoros: 1,
     },
-    /* eslint-disable @typescript-eslint/no-deprecated */
-    // @ts-expect-error - TanStack Form version mismatch
-    validatorAdapter: zodValidator(),
-    /* eslint-enable @typescript-eslint/no-deprecated */
     onSubmit: async ({ value }) => {
       const taskData = {
         ...value,
