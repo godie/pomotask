@@ -127,6 +127,7 @@ Streams: **tasks** (status counts + estimated vs real pomodoros from Convex), **
 
 ## 📖 Documentation
 
+- [Agent instructions](./AGENTS.md)
 - [MVP Scope](./MVPSCOPE.md)
 - [Technical Specs](./SPECS.md)
 - [Roadmap & Tasks](./ROADMAP.md)
