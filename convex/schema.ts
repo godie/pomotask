@@ -31,7 +31,8 @@ export default defineSchema({
   }),
 
   tasks: defineTable({
-    projectId: v.id("projects"),
+    // Optional: pomotask tasks can be standalone (no project).
+    projectId: v.optional(v.id("projects")),
     ownerUserId: v.optional(v.id("users")),
     externalId: v.optional(v.string()), // Dexie id during migration; dedupes retries
     title: v.string(),

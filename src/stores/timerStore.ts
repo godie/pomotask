@@ -14,6 +14,7 @@ import {
 import {
   markTaskInProgress,
   recordCompletedPomodoro,
+  type PomodoroWriteResult,
 } from "@/lib/pomodoroRecorder";
 
 export interface PendingPomodoroRecord {
@@ -48,6 +49,8 @@ interface TimerState {
   pendingRecords: PendingPomodoroRecord[];
   pendingMarks: string[];
   setDataSource: (next: PomodoroDataSource) => void;
+  /** Retry all queued writes against the current data source. */
+  flushPending: () => Promise<void>;
   start: () => void;
   pause: () => void;
   resume: () => void;
@@ -131,9 +134,76 @@ const sendNotification = (title: string, body: string) => {
   }
 };
 
+const PENDING_RETRY_DELAY_MS = 5000;
+
 export const useTimerStore = create<TimerState>()(
   persist(
-    (set, get) => ({
+    (set, get) => {
+      let flushPromise: Promise<void> | null = null;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+      function schedulePendingRetry() {
+        if (retryTimer !== null) return;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          void flushPendingWrites();
+        }, PENDING_RETRY_DELAY_MS);
+      }
+
+      async function flushPendingWrites(): Promise<void> {
+        if (flushPromise) return flushPromise;
+        const { dataSource, pendingRecords, pendingMarks } = get();
+        if (pendingRecords.length === 0 && pendingMarks.length === 0) {
+          if (retryTimer !== null) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+          }
+          return;
+        }
+        if (dataSource === "unknown") return;
+
+        flushPromise = (async () => {
+          try {
+            const settled = await Promise.allSettled([
+              ...pendingRecords.map((r) =>
+                recordCompletedPomodoro(dataSource, r.taskId, r.data),
+              ),
+              ...pendingMarks.map((id) => markTaskInProgress(dataSource, id)),
+            ]);
+            const resultAt = (index: number): PomodoroWriteResult => {
+              const result = settled[index];
+              return result.status === "fulfilled" ? result.value : "failed";
+            };
+            const failedRecords = pendingRecords.filter(
+              (_, i) => resultAt(i) !== "recorded",
+            );
+            const failedMarks = pendingMarks.filter(
+              (_, i) => resultAt(pendingRecords.length + i) !== "recorded",
+            );
+            set((s) => ({
+              pendingRecords: [
+                ...failedRecords,
+                ...s.pendingRecords.slice(pendingRecords.length),
+              ],
+              pendingMarks: [
+                ...failedMarks,
+                ...s.pendingMarks.slice(pendingMarks.length),
+              ],
+            }));
+            if (failedRecords.length > 0 || failedMarks.length > 0) {
+              schedulePendingRetry();
+            } else if (retryTimer !== null) {
+              clearTimeout(retryTimer);
+              retryTimer = null;
+            }
+          } finally {
+            flushPromise = null;
+          }
+        })();
+        return flushPromise;
+      }
+
+      return {
       ...initialTimerFields,
       start: () => {
         if (get().status !== "idle") return;
@@ -147,6 +217,7 @@ export const useTimerStore = create<TimerState>()(
           void markTaskInProgress(dataSource, activeTaskId).then((result) => {
             if (result !== "recorded") {
               set((s) => ({ pendingMarks: [...s.pendingMarks, activeTaskId] }));
+              if (get().dataSource !== "unknown") schedulePendingRetry();
             }
           });
         }
@@ -210,6 +281,7 @@ export const useTimerStore = create<TimerState>()(
               set((s) => ({
                 pendingRecords: [...s.pendingRecords, { taskId: activeTaskId, data }],
               }));
+              if (get().dataSource !== "unknown") schedulePendingRetry();
             }
           }
 
@@ -248,29 +320,9 @@ export const useTimerStore = create<TimerState>()(
       setDataSource: (next) => {
         set({ dataSource: next });
         if (next === "unknown") return;
-        const { pendingRecords, pendingMarks } = get();
-        if (pendingRecords.length === 0 && pendingMarks.length === 0) return;
-        set({ pendingRecords: [], pendingMarks: [] });
-        void Promise.all([
-          ...pendingRecords.map((r) =>
-            recordCompletedPomodoro(next, r.taskId, r.data),
-          ),
-          ...pendingMarks.map((id) => markTaskInProgress(next, id)),
-        ]).then((results) => {
-          const failedRecords = pendingRecords.filter(
-            (_, i) => results[i] !== "recorded",
-          );
-          const failedMarks = pendingMarks.filter(
-            (_, i) => results[pendingRecords.length + i] !== "recorded",
-          );
-          if (failedRecords.length || failedMarks.length) {
-            set((s) => ({
-              pendingRecords: [...failedRecords, ...s.pendingRecords],
-              pendingMarks: [...failedMarks, ...s.pendingMarks],
-            }));
-          }
-        });
+        void flushPendingWrites();
       },
+      flushPending: () => flushPendingWrites(),
       setActiveTask: (taskId) => {
         set({ activeTaskId: taskId });
       },
@@ -297,7 +349,8 @@ export const useTimerStore = create<TimerState>()(
           set({ secondsLeft: durationForMode(s.mode, s) });
         }
       },
-    }),
+      };
+    },
     {
       name: "pomotask-timer",
       partialize: (state) => ({
@@ -313,6 +366,8 @@ export const useTimerStore = create<TimerState>()(
         activeTaskId: state.activeTaskId,
         lastTickAt: state.lastTickAt,
         dataSource: state.dataSource,
+        pendingRecords: state.pendingRecords,
+        pendingMarks: state.pendingMarks,
       }),
     },
   ),
@@ -320,9 +375,11 @@ export const useTimerStore = create<TimerState>()(
 
 useTimerStore.persist.onFinishHydration(() => {
   recoverRunningTimerAfterHydration(useTimerStore.getState());
+  void useTimerStore.getState().flushPending();
 });
 
 // Rehydration can finish synchronously before the listener above is registered.
 if (useTimerStore.persist.hasHydrated()) {
   recoverRunningTimerAfterHydration(useTimerStore.getState());
+  void useTimerStore.getState().flushPending();
 }
