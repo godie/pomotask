@@ -27,7 +27,11 @@ import {
   listByStatus,
   getTask,
   createPomotaskTask,
+  completePomotaskPomodoro,
+  migrateUserTask,
 } from "../../../convex/tasks";
+import { deleteProject, updateProject } from "../../../convex/projects";
+import { requireOwnedRecord } from "../../../convex/lib/auth";
 import {
   registerAgent,
   heartbeatAgent,
@@ -625,5 +629,173 @@ describe("Authentication and tenant ownership across all 13 public endpoints", (
     await expect(
       handlerOf(listComments)(userCtx, { taskId: ownerlessTaskId }),
     ).rejects.toThrow("Not authorized");
+  });
+});
+
+async function captureErrorMessage(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+    throw new Error("Expected promise to reject");
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+describe("Uniform Not authorized errors across missing and cross-tenant IDs (CWE-209)", () => {
+  it("returns identical Not authorized errors with zero writes or task queries for missing and victim IDs across all 5 mutations", async () => {
+    const db = createMemoryDb();
+    const victimCtx = makeCtx(db, "user-victim");
+
+    const victimProjectId = await db.insert("projects", {
+      ownerUserId: "user-victim",
+      name: "Victim Project",
+      color: "#6366f1",
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    const victimTaskId = await handlerOf(createPomotaskTask)(victimCtx, {
+      projectId: victimProjectId,
+      title: "Victim Task",
+      estimatedPomodoros: 2,
+    });
+
+    const insertSpy = vi.spyOn(db, "insert");
+    const patchSpy = vi.spyOn(db, "patch");
+    const deleteSpy = vi.spyOn(db, "delete");
+    const querySpy = vi.spyOn(db, "query");
+
+    const attackerCtx = {
+      ...makeCtx(db, "user-attacker"),
+      scheduler: { runAfter: vi.fn() },
+    };
+
+    const probes: Array<{
+      name: string;
+      fn: unknown;
+      missingArgs: Record<string, unknown>;
+      victimArgs: Record<string, unknown>;
+    }> = [
+      {
+        name: "projects.updateProject",
+        fn: updateProject,
+        missingArgs: { projectId: "projects_missing_999", name: "Probe" },
+        victimArgs: { projectId: victimProjectId, name: "Probe" },
+      },
+      {
+        name: "projects.deleteProject",
+        fn: deleteProject,
+        missingArgs: { projectId: "projects_missing_999" },
+        victimArgs: { projectId: victimProjectId },
+      },
+      {
+        name: "tasks.createPomotaskTask",
+        fn: createPomotaskTask,
+        missingArgs: {
+          projectId: "projects_missing_999",
+          title: "Probe Task",
+          estimatedPomodoros: 1,
+        },
+        victimArgs: {
+          projectId: victimProjectId,
+          title: "Probe Task",
+          estimatedPomodoros: 1,
+        },
+      },
+      {
+        name: "tasks.completePomotaskPomodoro",
+        fn: completePomotaskPomodoro,
+        missingArgs: {
+          taskId: "tasks_missing_999",
+          startedAt: 1000,
+          durationSeconds: 1500,
+        },
+        victimArgs: {
+          taskId: victimTaskId,
+          startedAt: 1000,
+          durationSeconds: 1500,
+        },
+      },
+      {
+        name: "tasks.migrateUserTask",
+        fn: migrateUserTask,
+        missingArgs: {
+          projectId: "projects_missing_999",
+          ownerUserId: "user-attacker",
+          externalId: "ext-probe-missing",
+          title: "Probe Migrated",
+          estimatedPomodoros: 1,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1000,
+        },
+        victimArgs: {
+          projectId: victimProjectId,
+          ownerUserId: "user-attacker",
+          externalId: "ext-probe-victim",
+          title: "Probe Migrated",
+          estimatedPomodoros: 1,
+          realPomodoros: 0,
+          status: "pending",
+          createdAt: 1000,
+        },
+      },
+    ];
+
+    for (const probe of probes) {
+      const missingErr = await captureErrorMessage(
+        handlerOf(probe.fn)(attackerCtx, probe.missingArgs),
+      );
+      const victimErr = await captureErrorMessage(
+        handlerOf(probe.fn)(attackerCtx, probe.victimArgs),
+      );
+
+      expect(missingErr, `${probe.name} missing ID`).toBe("Not authorized");
+      expect(victimErr, `${probe.name} victim ID`).toBe("Not authorized");
+      expect(missingErr, `${probe.name} oracle parity`).toBe(victimErr);
+    }
+
+    expect(insertSpy).not.toHaveBeenCalled();
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(querySpy).not.toHaveBeenCalled();
+    expect(attackerCtx.scheduler.runAfter).not.toHaveBeenCalled();
+  });
+
+  it("keeps completePomotaskPomodoro free-focus sessions working without a taskId", async () => {
+    const db = createMemoryDb();
+    const userCtx = makeCtx(db, "user-focus");
+
+    const sessionId = await handlerOf(completePomotaskPomodoro)(userCtx, {
+      startedAt: 1000,
+      durationSeconds: 1500,
+    });
+
+    const session = await db.get(sessionId);
+    expect(session).toMatchObject({
+      ownerUserId: "user-focus",
+      taskId: undefined,
+      type: "focus",
+      startedAt: 1000,
+      durationSeconds: 1500,
+    });
+  });
+
+  it("requireOwnedRecord fails closed for null, undefined, ownerless, and cross-tenant records and returns owned records", () => {
+    expect(() => requireOwnedRecord(null, "user-1")).toThrow("Not authorized");
+    expect(() => requireOwnedRecord(undefined, "user-1")).toThrow(
+      "Not authorized",
+    );
+    expect(() =>
+      requireOwnedRecord({ ownerUserId: undefined }, "user-1"),
+    ).toThrow("Not authorized");
+    expect(() => requireOwnedRecord({ ownerUserId: "" }, "user-1")).toThrow(
+      "Not authorized",
+    );
+    expect(() =>
+      requireOwnedRecord({ ownerUserId: "user-2" }, "user-1"),
+    ).toThrow("Not authorized");
+
+    const owned = { _id: "proj_1", ownerUserId: "user-1", name: "Mine" };
+    expect(requireOwnedRecord(owned, "user-1")).toBe(owned);
   });
 });

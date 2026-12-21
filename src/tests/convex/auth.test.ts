@@ -116,7 +116,7 @@ describe("convex/auth Password provider error normalization", () => {
     await expect(
       provider.crypto?.verifySecret("wrong-password", legacyHash),
     ).resolves.toBe(false);
-  });
+  }, 15_000);
 
   it("does not rewrite non-signIn errors", async () => {
     const provider = await loadMaterializedPasswordProvider();

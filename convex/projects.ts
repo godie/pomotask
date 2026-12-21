@@ -5,6 +5,7 @@ import {
   getOptionalAuthUserId,
   isOwnedBy,
   requireAuthUserId,
+  requireOwnedRecord,
 } from "./lib/auth";
 import { MUTATION_BATCH_SIZE } from "./lib/batch";
 
@@ -88,12 +89,7 @@ export const updateProject = mutation({
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
 
-    const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
-
-    if (!isOwnedBy(project.ownerUserId, userId)) {
-      throw new Error("Not authorized");
-    }
+    requireOwnedRecord(await ctx.db.get(args.projectId), userId);
 
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     if (args.name !== undefined) patch.name = args.name;
@@ -112,11 +108,7 @@ export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
-    const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
-    if (!isOwnedBy(project.ownerUserId, userId)) {
-      throw new Error("Not authorized");
-    }
+    requireOwnedRecord(await ctx.db.get(args.projectId), userId);
 
     const tasks = await ctx.db
       .query("tasks")

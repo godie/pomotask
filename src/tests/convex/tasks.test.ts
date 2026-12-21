@@ -1304,7 +1304,7 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
       expect(allTasks.map((t: any) => t.title)).toEqual(["Bob Legit Task"]);
     });
 
-    it("throws Project not found for missing projectId before querying tasks", async () => {
+    it("throws Not authorized for missing projectId before querying tasks", async () => {
       const querySpy = vi.fn();
       const insertSpy = vi.fn();
       const ctx = {
@@ -1331,7 +1331,7 @@ describe("fail-closed tenant isolation and backfillTaskOwners migration", () => 
           status: "pending",
           createdAt: 1700000000000,
         }),
-      ).rejects.toThrow("Project not found");
+      ).rejects.toThrow("Not authorized");
 
       expect(querySpy).not.toHaveBeenCalled();
       expect(insertSpy).not.toHaveBeenCalled();
