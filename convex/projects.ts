@@ -7,6 +7,11 @@ import {
   requireAuthUserId,
 } from "./lib/auth";
 import { MUTATION_BATCH_SIZE } from "./lib/batch";
+import {
+  assertMaxLength,
+  MAX_PROJECT_DESCRIPTION_LENGTH,
+  MAX_PROJECT_NAME_LENGTH,
+} from "./lib/validation";
 
 const DEFAULT_PROJECT_COLOR = "#6366f1";
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -28,7 +33,7 @@ export const listProjects = query({
     if (!userId) return [];
     return await ctx.db
       .query("projects")
-      .filter((q) => q.eq(q.field("ownerUserId"), userId))
+      .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
       .order("desc")
       .take(200);
   },
@@ -64,6 +69,12 @@ export const createProject = mutation({
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
 
+    assertMaxLength(args.name, MAX_PROJECT_NAME_LENGTH, "Project name");
+    assertMaxLength(
+      args.description,
+      MAX_PROJECT_DESCRIPTION_LENGTH,
+      "Project description",
+    );
     const color = validateProjectColor(args.color);
     const now = Date.now();
     return await ctx.db.insert("projects", {
@@ -96,8 +107,18 @@ export const updateProject = mutation({
     }
 
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
-    if (args.name !== undefined) patch.name = args.name;
-    if (args.description !== undefined) patch.description = args.description;
+    if (args.name !== undefined) {
+      assertMaxLength(args.name, MAX_PROJECT_NAME_LENGTH, "Project name");
+      patch.name = args.name;
+    }
+    if (args.description !== undefined) {
+      assertMaxLength(
+        args.description,
+        MAX_PROJECT_DESCRIPTION_LENGTH,
+        "Project description",
+      );
+      patch.description = args.description;
+    }
     if (args.color !== undefined) {
       patch.color = validateProjectColor(args.color);
     }
@@ -203,15 +224,20 @@ export const migrateUserProject = mutation({
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
     if (userId !== args.ownerUserId) throw new Error("Not authenticated");
+    assertMaxLength(args.name, MAX_PROJECT_NAME_LENGTH, "Project name");
+    assertMaxLength(
+      args.description,
+      MAX_PROJECT_DESCRIPTION_LENGTH,
+      "Project description",
+    );
     const color = validateProjectColor(args.color);
     if (args.externalId !== undefined) {
       const existing = await ctx.db
         .query("projects")
-        .filter((q) =>
-          q.and(
-            q.eq(q.field("ownerUserId"), args.ownerUserId),
-            q.eq(q.field("externalId"), args.externalId),
-          ),
+        .withIndex("by_owner_externalId", (q) =>
+          q
+            .eq("ownerUserId", args.ownerUserId)
+            .eq("externalId", args.externalId),
         )
         .first();
       if (existing) return existing._id;

@@ -8,6 +8,11 @@ import {
   requireAuthUserId,
 } from "./lib/auth";
 import { MUTATION_BATCH_SIZE } from "./lib/batch";
+import {
+  assertMaxLength,
+  MAX_TASK_DESCRIPTION_LENGTH,
+  MAX_TASK_TITLE_LENGTH,
+} from "./lib/validation";
 
 // ─── Agent-oriented mutations & queries (existing) ───
 
@@ -25,6 +30,13 @@ export const createTask = mutation({
     if (!project || !isOwnedBy(project.ownerUserId, userId)) {
       throw new Error("Not authorized");
     }
+
+    assertMaxLength(args.title, MAX_TASK_TITLE_LENGTH, "Task title");
+    assertMaxLength(
+      args.description,
+      MAX_TASK_DESCRIPTION_LENGTH,
+      "Task description",
+    );
 
     const taskId = await ctx.db.insert("tasks", {
       projectId: args.projectId,
@@ -72,15 +84,13 @@ export const claimTask = mutation({
 
     const task = await ctx.db
       .query("tasks")
-      .withIndex("by_status_type", (q) =>
-        q.eq("status", "pending").eq("type", args.type),
+      .withIndex("by_owner_status_type", (q) =>
+        q
+          .eq("ownerUserId", userId)
+          .eq("status", "pending")
+          .eq("type", args.type),
       )
-      .filter((q) =>
-        q.and(
-          q.eq(q.field("waitingForClarification"), false),
-          q.eq(q.field("ownerUserId"), userId),
-        ),
-      )
+      .filter((q) => q.eq(q.field("waitingForClarification"), false))
       .first();
 
     if (!task) return null;
@@ -229,11 +239,8 @@ export const listByProject = query({
 
     const tasks = await ctx.db
       .query("tasks")
-      .filter((q) =>
-        q.and(
-          q.eq(q.field("projectId"), args.projectId),
-          q.eq(q.field("ownerUserId"), userId),
-        ),
+      .withIndex("by_owner_project", (q) =>
+        q.eq("ownerUserId", userId).eq("projectId", args.projectId),
       )
       .take(100);
     return tasks;
@@ -316,6 +323,7 @@ export const createPomotaskTask = mutation({
       projectId = args.projectId;
     }
 
+    assertMaxLength(args.title, MAX_TASK_TITLE_LENGTH, "Task title");
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
     const now = Date.now();
@@ -355,7 +363,10 @@ export const updatePomotaskTask = mutation({
     }
 
     const patch: Record<string, unknown> = {};
-    if (args.title !== undefined) patch.title = args.title;
+    if (args.title !== undefined) {
+      assertMaxLength(args.title, MAX_TASK_TITLE_LENGTH, "Task title");
+      patch.title = args.title;
+    }
     if (args.estimatedPomodoros !== undefined) {
       assertValidEstimatedPomodoros(args.estimatedPomodoros);
       patch.estimatedPomodoros = args.estimatedPomodoros;
@@ -665,16 +676,16 @@ export const migrateUserTask = mutation({
       projectId = args.projectId;
     }
 
+    assertMaxLength(args.title, MAX_TASK_TITLE_LENGTH, "Task title");
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
     if (args.externalId !== undefined) {
       const existing = await ctx.db
         .query("tasks")
-        .filter((q) =>
-          q.and(
-            q.eq(q.field("ownerUserId"), args.ownerUserId),
-            q.eq(q.field("externalId"), args.externalId),
-          ),
+        .withIndex("by_owner_externalId", (q) =>
+          q
+            .eq("ownerUserId", args.ownerUserId)
+            .eq("externalId", args.externalId),
         )
         .first();
       if (existing) return existing._id;

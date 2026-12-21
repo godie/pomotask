@@ -22,10 +22,15 @@ import {
   deleteProject,
   deleteProjectTasksBatch,
   getProject,
+  listProjects,
   migrateUserProject,
   updateProject,
 } from "../../../convex/projects";
 import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
+import {
+  MAX_PROJECT_DESCRIPTION_LENGTH,
+  MAX_PROJECT_NAME_LENGTH,
+} from "../../../convex/lib/validation";
 
 type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
 const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
@@ -402,7 +407,7 @@ describe("Convex projects strict hex color validation", () => {
     });
 
     const query = vi.fn(() => ({
-      filter: vi.fn(() => ({
+      withIndex: vi.fn(() => ({
         first: vi.fn(async () => null),
       })),
     }));
@@ -943,5 +948,382 @@ describe("Convex projects.deleteProject authorization and cascade ownership", ()
     expect(ctx.scheduler.runAfter).not.toHaveBeenCalled();
     expect(projects.has(ownerProject._id)).toBe(true);
     expect(tasks.has(ownerTask._id)).toBe(true);
+  });
+});
+
+describe("Convex projects tenant-scoped indexes and cross-tenant scan prevention", () => {
+  interface IndexedProjectDoc {
+    _id: string;
+    _creationTime: number;
+    ownerUserId: string;
+    externalId?: string;
+    name: string;
+    description?: string;
+    color?: string;
+    createdAt: number;
+    updatedAt: number;
+  }
+
+  function createIndexedProjectsCtx(
+    initialProjects: IndexedProjectDoc[],
+    userId: string | null,
+  ) {
+    let seq = initialProjects.length + 1;
+    const projects = new Map<string, IndexedProjectDoc>(
+      initialProjects.map((p) => [p._id, { ...p }]),
+    );
+    const queryAudits: Array<{
+      table: string;
+      usedIndex: string | null;
+      indexChecks: Array<{ field: string; value: unknown }>;
+      crossTenantDocsScanned: number;
+    }> = [];
+
+    const db = {
+      get: vi.fn(async (id: string) => {
+        const doc = projects.get(id);
+        return doc ? { ...doc } : null;
+      }),
+      insert: vi.fn(async (_table: string, doc: Record<string, any>) => {
+        const id = `projects_new_${String(seq++)}`;
+        const record: IndexedProjectDoc = {
+          ...(doc as Omit<IndexedProjectDoc, "_id" | "_creationTime">),
+          _id: id,
+          _creationTime: 10_000 + seq,
+        };
+        projects.set(id, record);
+        return id;
+      }),
+      query: vi.fn((table: string) => {
+        const audit = {
+          table,
+          usedIndex: null as string | null,
+          indexChecks: [] as Array<{ field: string; value: unknown }>,
+          crossTenantDocsScanned: 0,
+        };
+        queryAudits.push(audit);
+
+        const filterPredicates: Array<(doc: IndexedProjectDoc) => boolean> = [];
+        let desc = false;
+
+        const run = () => {
+          const allDocs = Array.from(projects.values());
+          // Indexed lookup restricts candidate rows before scanning; full-table scan visits every row.
+          const candidates =
+            audit.usedIndex !== null
+              ? allDocs.filter((doc) =>
+                  audit.indexChecks.every(
+                    ({ field, value }) =>
+                      (doc as unknown as Record<string, unknown>)[field] ===
+                      value,
+                  ),
+                )
+              : allDocs;
+
+          for (const doc of candidates) {
+            if (userId !== null && doc.ownerUserId !== userId) {
+              audit.crossTenantDocsScanned += 1;
+            }
+          }
+
+          let rows = candidates.filter((doc) =>
+            filterPredicates.every((p) => p(doc)),
+          );
+          if (desc) {
+            rows = [...rows].sort((a, b) => b._creationTime - a._creationTime);
+          }
+          return rows.map((d) => ({ ...d }));
+        };
+
+        const builder: any = {
+          withIndex: vi.fn((indexName: string, indexFn: (q: any) => any) => {
+            audit.usedIndex = indexName;
+            const indexQ: any = {
+              eq: (field: string, value: unknown) => {
+                audit.indexChecks.push({ field, value });
+                return indexQ;
+              },
+            };
+            indexFn(indexQ);
+            return builder;
+          }),
+          filter: vi.fn((predicateFn: (q: any) => any) => {
+            const evalExpr = (doc: IndexedProjectDoc, expr: any): any => {
+              if (expr && typeof expr === "object" && "__op" in expr) {
+                if (expr.__op === "field") {
+                  return (doc as unknown as Record<string, unknown>)[expr.name];
+                }
+                if (expr.__op === "eq") {
+                  return evalExpr(doc, expr.a) === evalExpr(doc, expr.b);
+                }
+                if (expr.__op === "and") {
+                  return expr.args.every((sub: any) =>
+                    Boolean(evalExpr(doc, sub)),
+                  );
+                }
+              }
+              return expr;
+            };
+            const expr = predicateFn({
+              field: (name: string) => ({ __op: "field", name }),
+              eq: (a: any, b: any) => ({ __op: "eq", a, b }),
+              and: (...args: any[]) => ({ __op: "and", args }),
+            });
+            filterPredicates.push((doc) => Boolean(evalExpr(doc, expr)));
+            return builder;
+          }),
+          order: vi.fn((dir: "asc" | "desc") => {
+            desc = dir === "desc";
+            return builder;
+          }),
+          take: vi.fn(async (n: number) => run().slice(0, n)),
+          first: vi.fn(async () => run()[0] ?? null),
+        };
+
+        return builder;
+      }),
+    };
+
+    return {
+      ctx: {
+        auth: {
+          getUserIdentity: vi.fn(async () =>
+            userId ? { subject: `${userId}|session-1` } : null,
+          ),
+        },
+        db,
+      },
+      projects,
+      queryAudits,
+    };
+  }
+
+  function seedMultiTenantProjects(): IndexedProjectDoc[] {
+    const docs: IndexedProjectDoc[] = [];
+    for (let i = 1; i <= 5; i++) {
+      docs.push({
+        _id: `proj_other_${String(i)}`,
+        _creationTime: 1000 + i,
+        ownerUserId: "user_other_tenant",
+        externalId: `ext-other-${String(i)}`,
+        name: `Other Tenant Project ${String(i)}`,
+        color: "#6366f1",
+        createdAt: 1000 + i,
+        updatedAt: 1000 + i,
+      });
+    }
+    docs.push(
+      {
+        _id: "proj_victim_1",
+        _creationTime: 2001,
+        ownerUserId: "user_victim",
+        externalId: "ext-victim-existing",
+        name: "Victim Project Old",
+        color: "#6366f1",
+        createdAt: 2001,
+        updatedAt: 2001,
+      },
+      {
+        _id: "proj_victim_2",
+        _creationTime: 2002,
+        ownerUserId: "user_victim",
+        name: "Victim Project New",
+        color: "#10b981",
+        createdAt: 2002,
+        updatedAt: 2002,
+      },
+    );
+    return docs;
+  }
+
+  it("listProjects uses by_owner index in desc order and scans 0 cross-tenant projects", async () => {
+    const { ctx, queryAudits } = createIndexedProjectsCtx(
+      seedMultiTenantProjects(),
+      "user_victim",
+    );
+
+    const results = (await handlerOf(listProjects)(ctx, {})) as IndexedProjectDoc[];
+
+    expect(results.map((p) => p._id)).toEqual(["proj_victim_2", "proj_victim_1"]);
+    expect(queryAudits).toHaveLength(1);
+    expect(queryAudits[0]).toEqual({
+      table: "projects",
+      usedIndex: "by_owner",
+      indexChecks: [{ field: "ownerUserId", value: "user_victim" }],
+      crossTenantDocsScanned: 0,
+    });
+  });
+
+  it("migrateUserProject uses by_owner_externalId index, dedupes retries, and scans 0 cross-tenant projects", async () => {
+    const { ctx, queryAudits } = createIndexedProjectsCtx(
+      seedMultiTenantProjects(),
+      "user_victim",
+    );
+
+    const dedupedId = await handlerOf(migrateUserProject)(ctx, {
+      ownerUserId: "user_victim",
+      externalId: "ext-victim-existing",
+      name: "Duplicate Attempt",
+      color: "#6366f1",
+      createdAt: 3000,
+      updatedAt: 3000,
+    });
+    expect(dedupedId).toBe("proj_victim_1");
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const newId = await handlerOf(migrateUserProject)(ctx, {
+      ownerUserId: "user_victim",
+      externalId: "ext-proj-1",
+      name: "Victim Migrated Project",
+      color: "#6366f1",
+      createdAt: 3001,
+      updatedAt: 3001,
+    });
+    expect(newId).toMatch(/^projects_new_/);
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+
+    expect(queryAudits).toHaveLength(2);
+    expect(queryAudits[0]).toEqual({
+      table: "projects",
+      usedIndex: "by_owner_externalId",
+      indexChecks: [
+        { field: "ownerUserId", value: "user_victim" },
+        { field: "externalId", value: "ext-victim-existing" },
+      ],
+      crossTenantDocsScanned: 0,
+    });
+    expect(queryAudits[1]).toEqual({
+      table: "projects",
+      usedIndex: "by_owner_externalId",
+      indexChecks: [
+        { field: "ownerUserId", value: "user_victim" },
+        { field: "externalId", value: "ext-proj-1" },
+      ],
+      crossTenantDocsScanned: 0,
+    });
+  });
+});
+
+describe("Convex projects string length validation", () => {
+  const baseProject: StoredProject = {
+    _id: "projects_len_1",
+    ownerUserId: "users_owner",
+    name: "Valid Project",
+    description: "Valid description",
+    color: "#6366f1",
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+
+  function createValidationCtx() {
+    const { ctx, store } = createProjectCtx([baseProject], "users_owner");
+    const insert = vi.fn(async (_table: string, doc: Record<string, any>) => {
+      const id = "projects_inserted_len";
+      store.set(id, { ...doc, _id: id } as StoredProject);
+      return id;
+    });
+    const query = vi.fn(() => ({
+      withIndex: vi.fn(() => ({
+        first: vi.fn(async () => null),
+      })),
+    }));
+    return {
+      ctx: {
+        ...ctx,
+        db: { ...ctx.db, insert, query },
+      },
+      store,
+    };
+  }
+
+  it("enforces max length for name and description in createProject", async () => {
+    const { ctx } = createValidationCtx();
+
+    await expect(
+      handlerOf(createProject)(ctx, {
+        name: "a".repeat(MAX_PROJECT_NAME_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Project name must be/);
+
+    await expect(
+      handlerOf(createProject)(ctx, {
+        name: "Valid",
+        description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Project description must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const id = await handlerOf(createProject)(ctx, {
+      name: "a".repeat(MAX_PROJECT_NAME_LENGTH),
+      description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH),
+    });
+    expect(id).toBe("projects_inserted_len");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for name and description in updateProject", async () => {
+    const { ctx } = createValidationCtx();
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: baseProject._id,
+        name: "a".repeat(MAX_PROJECT_NAME_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Project name must be/);
+
+    await expect(
+      handlerOf(updateProject)(ctx, {
+        projectId: baseProject._id,
+        description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Project description must be/);
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+
+    await handlerOf(updateProject)(ctx, {
+      projectId: baseProject._id,
+      name: "a".repeat(MAX_PROJECT_NAME_LENGTH),
+      description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH),
+    });
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for name and description in migrateUserProject", async () => {
+    const { ctx } = createValidationCtx();
+
+    await expect(
+      handlerOf(migrateUserProject)(ctx, {
+        ownerUserId: "users_owner",
+        externalId: "ext-long-name",
+        name: "a".repeat(MAX_PROJECT_NAME_LENGTH + 1),
+        createdAt: 1000,
+        updatedAt: 1000,
+      }),
+    ).rejects.toThrow(/Project name must be/);
+
+    await expect(
+      handlerOf(migrateUserProject)(ctx, {
+        ownerUserId: "users_owner",
+        externalId: "ext-long-desc",
+        name: "Valid",
+        description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH + 1),
+        createdAt: 1000,
+        updatedAt: 1000,
+      }),
+    ).rejects.toThrow(/Project description must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const id = await handlerOf(migrateUserProject)(ctx, {
+      ownerUserId: "users_owner",
+      externalId: "ext-ok",
+      name: "a".repeat(MAX_PROJECT_NAME_LENGTH),
+      description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH),
+      createdAt: 1000,
+      updatedAt: 1000,
+    });
+    expect(id).toBe("projects_inserted_len");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
   });
 });
