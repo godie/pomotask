@@ -18,6 +18,7 @@ Single entrypoint map for agents. Commands are deterministic; inputs and expecte
 | Unit + integration tests | `pnpm test:run`                  | Vitest with coverage; excludes `src/tests/e2e`.                        |
 | Offline E2E              | `pnpm test:e2e`                  | Playwright; forces `VITE_CONVEX_URL=""`.                               |
 | Auth E2E                 | `pnpm test:e2e:auth`             | Real sign-up/sign-in against the Convex dev deployment.                |
+| Legacy hash upgrade E2E  | `pnpm test:e2e:auth-upgrade`     | Local Convex + real Scrypt hash; checks sign-in upgrades it to PBKDF2. |
 | Production build         | `pnpm build`                     | `tsc && vite build`; emits `dist/`.                                    |
 | Isolated agent run       | `pnpm verify:agent --flow=all`   | Free port + per-run `artifacts/verify-agent-*`; writes `summary.json`. |
 
@@ -38,16 +39,17 @@ Single entrypoint map for agents. Commands are deterministic; inputs and expecte
 
 ## Verification oracles
 
-| Oracle           | Command                                   | Evidence produced                                | Pass signal                                |
-| ---------------- | ----------------------------------------- | ------------------------------------------------ | ------------------------------------------ |
-| Types            | `pnpm typecheck && pnpm typecheck:convex` | Process output                                   | Exit 0, no TS errors                       |
-| Lint             | `pnpm lint`                               | Process output                                   | `ESLint: No issues found`                  |
-| React audit      | `pnpm doctor:react`                       | Console score + diagnostics                      | No error diagnostics (warnings allowed)    |
-| Unit/integration | `pnpm test:run`                           | `coverage/` (text + json + html)                 | All suites pass; coverage thresholds met   |
-| Offline E2E      | `pnpm test:e2e`                           | Playwright HTML report; traces/videos on failure | All specs pass with no console errors      |
-| Auth E2E         | `pnpm test:e2e:auth`                      | Same as above, plus a throwaway dev user         | Sign-up → sign-out → sign-in passes        |
-| Build            | `pnpm build`                              | `dist/` (assets, `sw.js`, `dist/img/`)           | Exit 0; `dist/index.html` exists           |
-| CI               | GitHub Actions `CI/CD — Pomotask`         | Artifacts `coverage` (7d) and `dist` (1d)        | All jobs green; required checks pass on PR |
+| Oracle             | Command                                   | Evidence produced                                | Pass signal                                                    |
+| ------------------ | ----------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
+| Types              | `pnpm typecheck && pnpm typecheck:convex` | Process output                                   | Exit 0, no TS errors                                           |
+| Lint               | `pnpm lint`                               | Process output                                   | `ESLint: No issues found`                                      |
+| React audit        | `pnpm doctor:react`                       | Console score + diagnostics                      | No error diagnostics (warnings allowed)                        |
+| Unit/integration   | `pnpm test:run`                           | `coverage/` (text + json + html)                 | All suites pass; coverage thresholds met                       |
+| Offline E2E        | `pnpm test:e2e`                           | Playwright HTML report; traces/videos on failure | All specs pass with no console errors                          |
+| Auth E2E           | `pnpm test:e2e:auth`                      | Same as above, plus a throwaway dev user         | Sign-up → sign-out → sign-in passes                            |
+| Legacy upgrade E2E | `pnpm test:e2e:auth-upgrade`              | Isolated local Convex deployment in system temp  | Scrypt sign-in passes; stored hash is `pbkdf2-sha256$600000$…` |
+| Build              | `pnpm build`                              | `dist/` (assets, `sw.js`, `dist/img/`)           | Exit 0; `dist/index.html` exists                               |
+| CI                 | GitHub Actions `CI/CD — Pomotask`         | Artifacts `coverage` (7d) and `dist` (1d)        | All jobs green; required checks pass on PR                     |
 
 ## End-to-end flow from a clean clone
 

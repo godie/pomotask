@@ -146,6 +146,23 @@ console.log("Dexie after migration:", {
 
 Create a new task in the app while signed in — it should appear in the Convex dashboard under your user ID. Sign out and the task is no longer visible (data lives in Convex, not Dexie).
 
+## Legacy Scrypt → PBKDF2 upgrade E2E (isolated local deployment)
+
+Scrypt verification from the old password hashes can exceed Convex's 1-second mutation limit on the cloud dev deployment. A local Convex deployment runs on your machine, where Scrypt fits in the limit, so it can exercise the real upgrade path.
+
+```bash
+pnpm test:e2e:auth-upgrade
+```
+
+This command does not use or change your `.env.local` or the cloud dev deployment. It:
+
+1. Copies `convex/` into a temporary folder and starts an anonymous local Convex deployment on free ports.
+2. Sets `SITE_URL`, `AUTH_SECRET`, `JWT_PRIVATE_KEY` and `JWKS` on that local deployment.
+3. Seeds a user with a real Scrypt password hash (`salt:key`, Lucia parameters).
+4. Runs `src/tests/e2e/auth-legacy-upgrade.spec.ts` in the browser to sign in through the UI.
+5. Checks that the stored hash now starts with `pbkdf2-sha256$600000$`.
+6. Stops the local backend and deletes the temporary folder.
+
 ## Troubleshooting
 
 | Problem                                      | Solution                                                                                                        |
