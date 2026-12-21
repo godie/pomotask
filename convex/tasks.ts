@@ -299,23 +299,28 @@ export function canAccessPomotaskTask(
  */
 export const createPomotaskTask = mutation({
   args: {
-    projectId: v.id("projects"),
+    // Absent = standalone task (no project).
+    projectId: v.optional(v.id("projects")),
     ownerUserId: v.optional(v.id("users")),
     title: v.string(),
     estimatedPomodoros: v.number(),
   },
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
-    const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
-    if (!isOwnedBy(project.ownerUserId, userId))
-      throw new Error("Not authorized");
+    let projectId: Id<"projects"> | undefined;
+    if (args.projectId !== undefined) {
+      const project = await ctx.db.get(args.projectId);
+      if (!project) throw new Error("Project not found");
+      if (!isOwnedBy(project.ownerUserId, userId))
+        throw new Error("Not authorized");
+      projectId = args.projectId;
+    }
 
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
     const now = Date.now();
     return await ctx.db.insert("tasks", {
-      projectId: args.projectId,
+      ...(projectId !== undefined ? { projectId } : {}),
       // shortcut: ownerUserId arg kept for caller compat, ignored; upgrade: remove arg once callers drop it.
       ownerUserId: userId,
       title: args.title,
@@ -408,21 +413,33 @@ export const splitPomotaskTask = mutation({
       status: "divided",
     });
 
-    // Create subtasks
+    // Create two subtasks using the same split rule as src/lib/pomodoro.ts:
+    // Part 1 gets ceil(total / 2), Part 2 gets the remainder.
     const now = Date.now();
-    const subtaskIds = [];
-    for (let i = 0; i < total; i++) {
+    const part1Estimate = Math.ceil(total / 2);
+    const parts = [
+      {
+        title: `${task.title} (Part 1)`,
+        estimatedPomodoros: part1Estimate,
+      },
+      {
+        title: `${task.title} (Part 2)`,
+        estimatedPomodoros: total - part1Estimate,
+      },
+    ];
+    const subtaskIds: Id<"tasks">[] = [];
+    for (const part of parts) {
       const id = await ctx.db.insert("tasks", {
-        projectId: task.projectId,
+        ...(task.projectId !== undefined ? { projectId: task.projectId } : {}),
         ownerUserId: task.ownerUserId,
-        title: `${task.title} (${String(i + 1)}/${String(total)})`,
+        title: part.title,
         type: "pomotask",
         status: "pending",
         waitingForClarification: false,
         retryCount: 0,
         maxRetries: 3,
         createdAt: now,
-        estimatedPomodoros: 1,
+        estimatedPomodoros: part.estimatedPomodoros,
         realPomodoros: 0,
         parentTaskId: args.taskId,
       });
@@ -560,6 +577,7 @@ export const backfillTaskOwners = internalMutation({
 
     const distinctProjectIds = new Map<string, Id<"projects">>();
     for (const task of page) {
+      if (task.projectId === undefined) continue;
       const projectKey = String(task.projectId);
       if (!distinctProjectIds.has(projectKey)) {
         distinctProjectIds.set(projectKey, task.projectId);
@@ -583,7 +601,10 @@ export const backfillTaskOwners = internalMutation({
       [];
 
     for (const task of page) {
-      const project = projectCache.get(String(task.projectId)) ?? null;
+      const project =
+        task.projectId !== undefined
+          ? (projectCache.get(String(task.projectId)) ?? null)
+          : null;
 
       if (!project || !project.ownerUserId) {
         skippedTaskIds.push(String(task._id));
@@ -621,7 +642,7 @@ export const backfillTaskOwners = internalMutation({
  */
 export const migrateUserTask = mutation({
   args: {
-    projectId: v.id("projects"),
+    projectId: v.optional(v.id("projects")),
     ownerUserId: v.id("users"),
     title: v.string(),
     estimatedPomodoros: v.number(),
@@ -635,10 +656,14 @@ export const migrateUserTask = mutation({
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
     if (userId !== args.ownerUserId) throw new Error("Not authenticated");
-    const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
-    if (!isOwnedBy(project.ownerUserId, userId))
-      throw new Error("Not authorized");
+    let projectId: Id<"projects"> | undefined;
+    if (args.projectId !== undefined) {
+      const project = await ctx.db.get(args.projectId);
+      if (!project) throw new Error("Project not found");
+      if (!isOwnedBy(project.ownerUserId, userId))
+        throw new Error("Not authorized");
+      projectId = args.projectId;
+    }
 
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
@@ -655,7 +680,7 @@ export const migrateUserTask = mutation({
       if (existing) return existing._id;
     }
     return await ctx.db.insert("tasks", {
-      projectId: args.projectId,
+      ...(projectId !== undefined ? { projectId } : {}),
       ownerUserId: args.ownerUserId,
       externalId: args.externalId,
       title: args.title,

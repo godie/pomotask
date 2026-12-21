@@ -16,7 +16,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
     id: overrides.id ?? "task-1",
-    projectId: overrides.projectId ?? "proj-1",
+    projectId: overrides.projectId !== undefined ? overrides.projectId : "proj-1",
     name: overrides.name ?? "Test Task",
     estimatedPomodoros: overrides.estimatedPomodoros ?? 3,
     realPomodoros: overrides.realPomodoros ?? 0,
@@ -164,9 +164,9 @@ describe("migrateLocalDataToConvex", () => {
     expect(mockTasksClear).toHaveBeenCalledTimes(1);
   });
 
-  // ── Tasks with null projectId → assigned to fallback ──
+  // ── Tasks with null projectId stay standalone ──
 
-  it("assigns tasks with null projectId to the first migrated project", async () => {
+  it("migrates tasks with null projectId as standalone tasks", async () => {
     const project1 = makeProject({ id: "proj-1", name: "Inbox" });
     const task1 = makeTask({ id: "task-1", projectId: "proj-1", name: "With project" });
     const task2 = makeTask({ id: "task-2", projectId: null, name: "No project" });
@@ -177,9 +177,10 @@ describe("migrateLocalDataToConvex", () => {
     mockMutation
       .mockResolvedValueOnce("convex-proj-1")  // project
       .mockResolvedValueOnce(undefined)         // task1
-      .mockResolvedValueOnce(undefined);        // task2 (fallback)
+      .mockResolvedValueOnce(undefined);        // task2
 
-    await migrateLocalDataToConvex("user-1");
+    const result = await migrateLocalDataToConvex("user-1");
+    expect(result).toEqual({ projects: 1, tasks: 2 });
 
     // Task with projectId maps to its project
     expect(mockMutation).toHaveBeenNthCalledWith(
@@ -191,15 +192,12 @@ describe("migrateLocalDataToConvex", () => {
       }),
     );
 
-    // Task without projectId gets fallback (first project)
-    expect(mockMutation).toHaveBeenNthCalledWith(
-      3,
-      expect.anything(),
-      expect.objectContaining({
-        projectId: "convex-proj-1",
-        title: "No project",
-      }),
+    // Task without projectId is migrated without a projectId
+    const standaloneArgs = mockMutation.mock.calls[2]?.[1] as Record<string, unknown>;
+    expect(standaloneArgs).toEqual(
+      expect.objectContaining({ title: "No project" }),
     );
+    expect(standaloneArgs).not.toHaveProperty("projectId");
 
     // Dexie was cleared
     expect(mockTransaction).toHaveBeenCalledTimes(1);
@@ -207,30 +205,34 @@ describe("migrateLocalDataToConvex", () => {
     expect(mockTasksClear).toHaveBeenCalledTimes(1);
   });
 
-  // ── Orphaned task guard (no projects, tasks exist) ──
+  // ── Standalone tasks with no projects ──
 
-  it("throws when tasks exist but no projects are available to assign them to", async () => {
+  it("migrates standalone tasks when no projects exist", async () => {
     const task1 = makeTask({ id: "task-1", projectId: null });
 
     mockProjectsToArray.mockResolvedValue([]);
     mockTasksToArray.mockResolvedValue([task1]);
+    mockMutation.mockResolvedValueOnce(undefined);
 
-    await expect(migrateLocalDataToConvex("user-1")).rejects.toThrow(
-      "1 task(s) could not be migrated — no project to assign them to.",
-    );
+    const result = await migrateLocalDataToConvex("user-1");
 
-    // Dexie was NOT cleared
-    expect(mockTransaction).not.toHaveBeenCalled();
-    expect(mockProjectsClear).not.toHaveBeenCalled();
-    expect(mockTasksClear).not.toHaveBeenCalled();
+    expect(result).toEqual({ projects: 0, tasks: 1 });
+    expect(mockMutation).toHaveBeenCalledTimes(1);
+    const args = mockMutation.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(args).not.toHaveProperty("projectId");
+
+    // Dexie was cleared
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    expect(mockProjectsClear).toHaveBeenCalledTimes(1);
+    expect(mockTasksClear).toHaveBeenCalledTimes(1);
   });
 
-  // ── Unmapped-projectId task triggers data-loss guard ──
+  // ── Unmapped projectId task stays standalone ──
 
-  it("throws when a task references a project that was not migrated", async () => {
+  it("migrates a task with an unmapped projectId as standalone instead of dropping it", async () => {
     const project1 = makeProject({ id: "proj-1", name: "Keep" });
-    // task1 references proj-1 (migrated) → migratable
-    // task2 references proj-2 (not in Dexie → not in projectIdMap) → triggers guard
+    // task1 references proj-1 (migrated) → maps to its Convex project
+    // task2 references proj-2 (not in Dexie) → migrated as standalone
     const task1 = makeTask({ id: "task-1", projectId: "proj-1", name: "Kept" });
     const task2 = makeTask({ id: "task-2", projectId: "proj-2", name: "Unmapped" });
 
@@ -239,20 +241,22 @@ describe("migrateLocalDataToConvex", () => {
 
     mockMutation
       .mockResolvedValueOnce("convex-proj-1")   // project succeeds
-      .mockResolvedValueOnce(undefined);         // task1 succeeds
-    // task2 is filtered out → guard fires before any mutation call for it
+      .mockResolvedValueOnce(undefined)          // task1 succeeds
+      .mockResolvedValueOnce(undefined);         // task2 succeeds
 
-    await expect(migrateLocalDataToConvex("user-1")).rejects.toThrow(
-      "1 task(s) could not be migrated",
+    const result = await migrateLocalDataToConvex("user-1");
+    expect(result).toEqual({ projects: 1, tasks: 2 });
+    expect(mockMutation).toHaveBeenCalledTimes(3);
+    const unmappedArgs = mockMutation.mock.calls[2]?.[1] as Record<string, unknown>;
+    expect(unmappedArgs).toEqual(
+      expect.objectContaining({ title: "Unmapped" }),
     );
+    expect(unmappedArgs).not.toHaveProperty("projectId");
 
-    // Only 2 calls: project + task1 (task2 was filtered and guard fired)
-    expect(mockMutation).toHaveBeenCalledTimes(2);
-
-    // Dexie was NOT cleared
-    expect(mockTransaction).not.toHaveBeenCalled();
-    expect(mockProjectsClear).not.toHaveBeenCalled();
-    expect(mockTasksClear).not.toHaveBeenCalled();
+    // Dexie was cleared
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    expect(mockProjectsClear).toHaveBeenCalledTimes(1);
+    expect(mockTasksClear).toHaveBeenCalledTimes(1);
   });
 
   // ── Partial project failure ──

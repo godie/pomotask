@@ -1,13 +1,29 @@
 import Google from "@auth/core/providers/google";
 import { Password } from "@convex-dev/auth/providers/Password";
 import { convexAuth, type ConvexCredentialsConfig } from "@convex-dev/auth/server";
+import {
+  hashPasswordSecret,
+  verifyPasswordSecret,
+} from "./lib/passwordCrypto";
 
 type PasswordProviderWithOptions = ConvexCredentialsConfig & {
   options?: Partial<ConvexCredentialsConfig>;
 };
 
 function createPasswordProvider(): ConvexCredentialsConfig {
-  const base = Password() as PasswordProviderWithOptions;
+  const defaults = Password() as PasswordProviderWithOptions;
+  const legacyVerifySecret = defaults.options?.crypto?.verifySecret;
+  const base = Password({
+    crypto: {
+      hashSecret: hashPasswordSecret,
+      verifySecret: (password, storedHash) =>
+        verifyPasswordSecret(password, storedHash, (secret, hash) =>
+          legacyVerifySecret
+            ? legacyVerifySecret(secret, hash)
+            : Promise.resolve(false),
+        ),
+    },
+  }) as PasswordProviderWithOptions;
   const originalAuthorize = base.options?.authorize ?? base.authorize;
 
   const authorize: ConvexCredentialsConfig["authorize"] = async (

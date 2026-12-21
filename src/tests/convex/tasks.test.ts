@@ -332,6 +332,79 @@ describe("pomotask handler guards", () => {
     expect(ctx.db.patch).toHaveBeenCalledWith("t1", { status: "in_progress" });
   });
 
+  it("updatePomotaskTask clears completedAt when null is sent", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      ownerUserId: "user-1",
+      status: "completed",
+      completedAt: 123,
+    });
+    await handlerOf(updatePomotaskTask)(ctx, {
+      taskId: "t1",
+      status: "pending",
+      completedAt: null,
+    });
+    expect(ctx.db.patch).toHaveBeenCalledWith("t1", {
+      status: "pending",
+      completedAt: undefined,
+    });
+  });
+
+  it("createPomotaskTask creates a standalone task when projectId is absent", async () => {
+    const ctx = mockCtx(null);
+    const id = await handlerOf(createPomotaskTask)(ctx, {
+      title: "Standalone",
+      estimatedPomodoros: 2,
+    });
+    expect(ctx.db.get).not.toHaveBeenCalled();
+    expect(ctx.db.insert).toHaveBeenCalledWith("tasks", {
+      ownerUserId: "user-1",
+      title: "Standalone",
+      type: "pomotask",
+      status: "pending",
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: expect.any(Number),
+      estimatedPomodoros: 2,
+      realPomodoros: 0,
+    });
+    expect(id).toBe("session-1");
+  });
+
+  it("splitPomotaskTask splits into two parts with ceil/remainder estimates", async () => {
+    const ctx = mockCtx({
+      type: "pomotask",
+      projectId: "proj-1",
+      ownerUserId: "user-1",
+      title: "Big task",
+      status: "pending",
+      estimatedPomodoros: 7,
+    });
+    await handlerOf(splitPomotaskTask)(ctx, { taskId: "t1" });
+    expect(ctx.db.insert).toHaveBeenCalledTimes(2);
+    expect(ctx.db.insert).toHaveBeenNthCalledWith(
+      1,
+      "tasks",
+      expect.objectContaining({
+        projectId: "proj-1",
+        ownerUserId: "user-1",
+        title: "Big task (Part 1)",
+        estimatedPomodoros: 4,
+        parentTaskId: "t1",
+      }),
+    );
+    expect(ctx.db.insert).toHaveBeenNthCalledWith(
+      2,
+      "tasks",
+      expect.objectContaining({
+        title: "Big task (Part 2)",
+        estimatedPomodoros: 3,
+        parentTaskId: "t1",
+      }),
+    );
+  });
+
   it("deletePomotaskTask rejects an ownerless pomotask without deleting", async () => {
     const ctx = mockCtx({ type: "pomotask", status: "pending" });
     await expect(
@@ -572,6 +645,24 @@ describe("migration dedupe by externalId", () => {
     });
     expect(result).toBe("existing-task");
     expect(ctx.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("migrateUserTask inserts a standalone task when projectId is absent", async () => {
+    const ctx = dedupeCtx(null);
+    const result = await handlerOf(migrateUserTask)(ctx, {
+      ownerUserId: "user-1",
+      title: "Standalone",
+      estimatedPomodoros: 2,
+      realPomodoros: 0,
+      status: "pending",
+      createdAt: 1000,
+    });
+    expect(result).toBe("new-id");
+    expect(ctx.db.get).not.toHaveBeenCalled();
+    expect(ctx.db.insert).toHaveBeenCalledWith(
+      "tasks",
+      expect.not.objectContaining({ projectId: expect.anything() }),
+    );
   });
 
   it("migrateUserProject returns the existing doc instead of inserting a duplicate", async () => {
@@ -1551,15 +1642,15 @@ describe("estimatedPomodoros bounds and split guards", () => {
     const subtaskIds = await handlerOf(splitPomotaskTask)(ctx, {
       taskId: "t1",
     });
-    expect(subtaskIds).toHaveLength(MAX_ESTIMATED_POMODOROS);
+    expect(subtaskIds).toHaveLength(2);
     expect(currentTask.status).toBe("divided");
-    expect(ctx.db.insert).toHaveBeenCalledTimes(MAX_ESTIMATED_POMODOROS);
+    expect(ctx.db.insert).toHaveBeenCalledTimes(2);
 
     // Calling splitPomotaskTask a second time must fail without inserting more subtasks
     await expect(
       handlerOf(splitPomotaskTask)(ctx, { taskId: "t1" }),
     ).rejects.toThrow("Task has already been divided");
-    expect(ctx.db.insert).toHaveBeenCalledTimes(MAX_ESTIMATED_POMODOROS);
+    expect(ctx.db.insert).toHaveBeenCalledTimes(2);
     expect(ctx.db.patch).toHaveBeenCalledTimes(1);
   });
 });

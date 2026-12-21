@@ -83,26 +83,15 @@ export async function migrateLocalDataToConvex(
     }
   });
 
-  // 3) Migrate tasks — translate projectId
-  // Tasks without a mapped projectId are assigned to the first migrated project as a fallback.
-  const fallbackProjectId: Id<"projects"> | undefined = projectIdMap.values().next().value;
-
-  const tasksToMigrate = dexieTasks.filter((t) => {
-    if (t.projectId) {
-      // Keep tasks whose project was successfully migrated
-      return projectIdMap.has(t.projectId);
-    }
-    // Keep unassigned tasks only if we have a fallback project to assign them to
-    return fallbackProjectId !== undefined;
-  });
-
+  // 3) Migrate tasks — translate projectId; keep standalone tasks standalone.
   const taskResults = await Promise.allSettled(
-    tasksToMigrate.map((t) => {
-      const mappedId = t.projectId ? projectIdMap.get(t.projectId) : undefined;
-      const convexProjectId = (mappedId ?? fallbackProjectId) as Id<"projects">;
+    dexieTasks.map((t) => {
+      const convexProjectId = t.projectId
+        ? projectIdMap.get(t.projectId)
+        : undefined;
 
       return convex.mutation(api.tasks.migrateUserTask, {
-        projectId: convexProjectId,
+        ...(convexProjectId !== undefined ? { projectId: convexProjectId } : {}),
         ownerUserId: ownerUserId as Id<"users">,
         externalId: t.id,
         title: t.name,
@@ -131,16 +120,7 @@ export async function migrateLocalDataToConvex(
     );
   }
 
-  // 4) Guard against data loss: abort if tasks were skipped because they
-  //    couldn't be assigned to a project (defensive — shouldn't happen in
-  //    practice since projects are always migrated first).
-  if (tasksToMigrate.length < dexieTasks.length) {
-    throw new Error(
-      `${String(dexieTasks.length - tasksToMigrate.length)} task(s) could not be migrated — no project to assign them to.`,
-    );
-  }
-
-  // 5) Clear Dexie
+  // 4) Clear Dexie
   await db.transaction("rw", [db.projects, db.tasks], async () => {
     await db.projects.clear();
     await db.tasks.clear();
@@ -148,6 +128,6 @@ export async function migrateLocalDataToConvex(
 
   return {
     projects: dexieProjects.length,
-    tasks: tasksToMigrate.length,
+    tasks: dexieTasks.length,
   };
 }

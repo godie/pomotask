@@ -105,6 +105,19 @@ describe("convex/auth Password provider error normalization", () => {
     ).resolves.toEqual({ userId: "user_1" });
   });
 
+  it("still verifies legacy Scrypt password hashes", async () => {
+    const provider = await loadMaterializedPasswordProvider();
+    const legacyHash =
+      "ae338e68a124805c29b8c29012d5f3de:4875972f831e7a02350e9c6ce0a0dba70f723c75273867f4cf464a433153756e2c2114b0d0c43f821b961f8f7322a6d19f0f11ddaf46ece424950c2fe8c19a47";
+
+    await expect(
+      provider.crypto?.verifySecret("e2e-password-123", legacyHash),
+    ).resolves.toBe(true);
+    await expect(
+      provider.crypto?.verifySecret("wrong-password", legacyHash),
+    ).resolves.toBe(false);
+  });
+
   it("does not rewrite non-signIn errors", async () => {
     const provider = await loadMaterializedPasswordProvider();
     const ctx = {
