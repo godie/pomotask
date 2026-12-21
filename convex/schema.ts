@@ -19,7 +19,9 @@ export default defineSchema({
     color: v.optional(v.string()),
     createdAt: v.optional(v.number()),
     updatedAt: v.optional(v.number()),
-  }),
+  })
+    .index("by_owner", ["ownerUserId"])
+    .index("by_owner_externalId", ["ownerUserId", "externalId"]),
 
   agents: defineTable({
     ownerUserId: v.optional(v.id("users")),
@@ -61,7 +63,10 @@ export default defineSchema({
     updatedAt: v.optional(v.number()),
   })
     .index("by_status_type", ["status", "type"])
-    .index("by_owner", ["ownerUserId"]),
+    .index("by_owner", ["ownerUserId"])
+    .index("by_owner_project", ["ownerUserId", "projectId"])
+    .index("by_owner_externalId", ["ownerUserId", "externalId"])
+    .index("by_owner_status_type", ["ownerUserId", "status", "type"]),
 
   sessions: defineTable({
     taskId: v.optional(v.id("tasks")), // optional: free focus sessions have no task

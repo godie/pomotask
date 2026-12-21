@@ -204,12 +204,15 @@ import {
   assertValidEstimatedPomodoros,
   canAccessTask,
   canAccessPomotaskTask,
+  claimTask,
+  createTask,
   createPomotaskTask,
   updatePomotaskTask,
   deletePomotaskTask,
   splitPomotaskTask,
   completePomotaskPomodoro,
   reportProgress,
+  listByProject,
   migrateUserTask,
   listAllPomotaskTasks,
   listPomotaskTasksByProject,
@@ -217,6 +220,10 @@ import {
   backfillTaskOwners,
 } from "../../../convex/tasks";
 import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
+import {
+  MAX_TASK_DESCRIPTION_LENGTH,
+  MAX_TASK_TITLE_LENGTH,
+} from "../../../convex/lib/validation";
 import { migrateUserProject } from "../../../convex/projects";
 import { resetStuckTasks } from "../../../convex/watchdog";
 
@@ -615,16 +622,18 @@ describe("migration dedupe by externalId", () => {
     (fn as { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> }).handler;
 
   function dedupeCtx(existing: unknown) {
+    const withIndex = vi.fn(() => ({
+      first: vi.fn(async () => existing),
+    }));
     return {
+      withIndex,
       auth: {
         getUserIdentity: vi.fn(async () => ({ subject: "user-1|session-1" })),
       },
       db: {
         get: vi.fn(async () => ({ _id: "p1", ownerUserId: "user-1" })),
         query: vi.fn(() => ({
-          filter: vi.fn(() => ({
-            first: vi.fn(async () => existing),
-          })),
+          withIndex,
         })),
         insert: vi.fn(async () => "new-id"),
       },
@@ -644,6 +653,10 @@ describe("migration dedupe by externalId", () => {
       createdAt: 1000,
     });
     expect(result).toBe("existing-task");
+    expect(ctx.withIndex).toHaveBeenCalledWith(
+      "by_owner_externalId",
+      expect.any(Function),
+    );
     expect(ctx.db.insert).not.toHaveBeenCalled();
   });
 
@@ -675,6 +688,10 @@ describe("migration dedupe by externalId", () => {
       updatedAt: 1000,
     });
     expect(result).toBe("existing-project");
+    expect(ctx.withIndex).toHaveBeenCalledWith(
+      "by_owner_externalId",
+      expect.any(Function),
+    );
     expect(ctx.db.insert).not.toHaveBeenCalled();
   });
 });
@@ -1836,6 +1853,469 @@ describe("auth-first ordering, uniform authorization errors, and getPomotaskTask
     );
     expect(db.get).toHaveBeenCalledTimes(1);
     expect(db.get).toHaveBeenCalledWith("tasks:attacker-task-1");
+  });
+});
+
+describe("Convex tasks tenant-scoped indexes and cross-tenant scan prevention", () => {
+  type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
+  const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+
+  interface IndexedDoc {
+    _id: string;
+    _creationTime: number;
+    ownerUserId?: string;
+    [key: string]: unknown;
+  }
+
+  function createIndexedTasksCtx(
+    seed: {
+      projects: IndexedDoc[];
+      tasks: IndexedDoc[];
+      agents?: IndexedDoc[];
+    },
+    userId: string | null,
+  ) {
+    let seq = 1;
+    const tables = new Map<string, Map<string, IndexedDoc>>([
+      ["projects", new Map(seed.projects.map((p) => [p._id, { ...p }]))],
+      ["tasks", new Map(seed.tasks.map((t) => [t._id, { ...t }]))],
+      ["agents", new Map((seed.agents ?? []).map((a) => [a._id, { ...a }]))],
+    ]);
+    const idToTable = new Map<string, string>();
+    for (const [tableName, map] of tables.entries()) {
+      for (const id of map.keys()) {
+        idToTable.set(id, tableName);
+      }
+    }
+
+    const queryAudits: Array<{
+      table: string;
+      usedIndex: string | null;
+      indexChecks: Array<{ field: string; value: unknown }>;
+      crossTenantDocsScanned: number;
+    }> = [];
+
+    const db = {
+      get: vi.fn(async (id: string) => {
+        const tableName = idToTable.get(id);
+        if (!tableName) return null;
+        const doc = tables.get(tableName)?.get(id);
+        return doc ? { ...doc } : null;
+      }),
+      insert: vi.fn(async (tableName: string, doc: Record<string, unknown>) => {
+        const id = `${tableName}_new_${String(seq++)}`;
+        const record: IndexedDoc = {
+          ...doc,
+          _id: id,
+          _creationTime: 10_000 + seq,
+        };
+        const table = tables.get(tableName);
+        if (table) table.set(id, record);
+        idToTable.set(id, tableName);
+        return id;
+      }),
+      patch: vi.fn(async (id: string, patch: Record<string, unknown>) => {
+        const tableName = idToTable.get(id);
+        if (!tableName) return;
+        const table = tables.get(tableName);
+        const existing = table?.get(id);
+        if (table && existing) {
+          table.set(id, { ...existing, ...patch });
+        }
+      }),
+      query: vi.fn((tableName: string) => {
+        const audit = {
+          table: tableName,
+          usedIndex: null as string | null,
+          indexChecks: [] as Array<{ field: string; value: unknown }>,
+          crossTenantDocsScanned: 0,
+        };
+        queryAudits.push(audit);
+
+        const filterPredicates: Array<(doc: IndexedDoc) => boolean> = [];
+
+        const run = () => {
+          const table = tables.get(tableName);
+          const allDocs = table ? Array.from(table.values()) : [];
+          const candidates =
+            audit.usedIndex !== null
+              ? allDocs.filter((doc) =>
+                  audit.indexChecks.every(
+                    ({ field, value }) => doc[field] === value,
+                  ),
+                )
+              : allDocs;
+
+          for (const doc of candidates) {
+            if (userId !== null && doc.ownerUserId !== userId) {
+              audit.crossTenantDocsScanned += 1;
+            }
+          }
+
+          return candidates
+            .filter((doc) => filterPredicates.every((p) => p(doc)))
+            .map((doc) => ({ ...doc }));
+        };
+
+        const builder: any = {
+          withIndex: vi.fn((indexName: string, indexFn: (q: any) => any) => {
+            audit.usedIndex = indexName;
+            const indexQ: any = {
+              eq: (field: string, value: unknown) => {
+                audit.indexChecks.push({ field, value });
+                return indexQ;
+              },
+            };
+            indexFn(indexQ);
+            return builder;
+          }),
+          filter: vi.fn((predicateFn: (q: any) => any) => {
+            const evalExpr = (doc: IndexedDoc, expr: any): any => {
+              if (expr && typeof expr === "object" && "__op" in expr) {
+                if (expr.__op === "field") return doc[expr.name];
+                if (expr.__op === "eq") {
+                  return evalExpr(doc, expr.a) === evalExpr(doc, expr.b);
+                }
+                if (expr.__op === "and") {
+                  return expr.args.every((sub: any) =>
+                    Boolean(evalExpr(doc, sub)),
+                  );
+                }
+              }
+              return expr;
+            };
+            const expr = predicateFn({
+              field: (name: string) => ({ __op: "field", name }),
+              eq: (a: any, b: any) => ({ __op: "eq", a, b }),
+              and: (...args: any[]) => ({ __op: "and", args }),
+            });
+            filterPredicates.push((doc) => Boolean(evalExpr(doc, expr)));
+            return builder;
+          }),
+          take: vi.fn(async (n: number) => run().slice(0, n)),
+          first: vi.fn(async () => run()[0] ?? null),
+        };
+
+        return builder;
+      }),
+    };
+
+    return {
+      ctx: {
+        auth: {
+          getUserIdentity: vi.fn(async () =>
+            userId ? { subject: `${userId}|session-1` } : null,
+          ),
+        },
+        db,
+      },
+      queryAudits,
+    };
+  }
+
+  function seedMultiTenantData() {
+    const projects: IndexedDoc[] = [];
+    const tasks: IndexedDoc[] = [];
+    for (let i = 1; i <= 5; i++) {
+      projects.push({
+        _id: `proj_other_${String(i)}`,
+        _creationTime: 1000 + i,
+        ownerUserId: "user_other_tenant",
+        name: `Other Project ${String(i)}`,
+      });
+      tasks.push({
+        _id: `task_other_${String(i)}`,
+        _creationTime: 1000 + i,
+        projectId: `proj_other_${String(i)}`,
+        ownerUserId: "user_other_tenant",
+        externalId: `ext-other-task-${String(i)}`,
+        title: `Other Task ${String(i)}`,
+        type: "coding",
+        status: "pending",
+        waitingForClarification: false,
+        retryCount: 0,
+        maxRetries: 3,
+        createdAt: 1000 + i,
+      });
+    }
+    projects.push({
+      _id: "proj_victim_1",
+      _creationTime: 2000,
+      ownerUserId: "user_victim",
+      name: "Victim Project",
+    });
+    tasks.push({
+      _id: "task_victim_1",
+      _creationTime: 2001,
+      projectId: "proj_victim_1",
+      ownerUserId: "user_victim",
+      externalId: "ext-victim-existing",
+      title: "Victim Coding Task",
+      type: "coding",
+      status: "pending",
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 2001,
+    });
+    const agents: IndexedDoc[] = [
+      {
+        _id: "agent_victim_1",
+        _creationTime: 2000,
+        ownerUserId: "user_victim",
+        name: "Victim Agent",
+        type: "coding",
+        status: "active",
+      },
+    ];
+    return { projects, tasks, agents };
+  }
+
+  it("listByProject uses by_owner_project index and scans 0 cross-tenant tasks", async () => {
+    const { ctx, queryAudits } = createIndexedTasksCtx(
+      seedMultiTenantData(),
+      "user_victim",
+    );
+
+    const results = (await handlerOf(listByProject)(ctx, {
+      projectId: "proj_victim_1",
+    })) as IndexedDoc[];
+
+    expect(results.map((t) => t._id)).toEqual(["task_victim_1"]);
+    expect(queryAudits).toHaveLength(1);
+    expect(queryAudits[0]).toEqual({
+      table: "tasks",
+      usedIndex: "by_owner_project",
+      indexChecks: [
+        { field: "ownerUserId", value: "user_victim" },
+        { field: "projectId", value: "proj_victim_1" },
+      ],
+      crossTenantDocsScanned: 0,
+    });
+  });
+
+  it("migrateUserTask uses by_owner_externalId index, dedupes retries, and scans 0 cross-tenant tasks", async () => {
+    const { ctx, queryAudits } = createIndexedTasksCtx(
+      seedMultiTenantData(),
+      "user_victim",
+    );
+
+    const dedupedId = await handlerOf(migrateUserTask)(ctx, {
+      projectId: "proj_victim_1",
+      ownerUserId: "user_victim",
+      title: "Duplicate Attempt",
+      estimatedPomodoros: 1,
+      realPomodoros: 0,
+      status: "pending",
+      createdAt: 3000,
+      externalId: "ext-victim-existing",
+    });
+    expect(dedupedId).toBe("task_victim_1");
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const newId = await handlerOf(migrateUserTask)(ctx, {
+      projectId: "proj_victim_1",
+      ownerUserId: "user_victim",
+      title: "Victim Migrated Task",
+      estimatedPomodoros: 1,
+      realPomodoros: 0,
+      status: "pending",
+      createdAt: 3001,
+      externalId: "ext-task-1",
+    });
+    expect(newId).toMatch(/^tasks_new_/);
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+
+    expect(queryAudits).toHaveLength(2);
+    expect(queryAudits[0]).toEqual({
+      table: "tasks",
+      usedIndex: "by_owner_externalId",
+      indexChecks: [
+        { field: "ownerUserId", value: "user_victim" },
+        { field: "externalId", value: "ext-victim-existing" },
+      ],
+      crossTenantDocsScanned: 0,
+    });
+    expect(queryAudits[1]).toEqual({
+      table: "tasks",
+      usedIndex: "by_owner_externalId",
+      indexChecks: [
+        { field: "ownerUserId", value: "user_victim" },
+        { field: "externalId", value: "ext-task-1" },
+      ],
+      crossTenantDocsScanned: 0,
+    });
+  });
+
+  it("claimTask uses by_owner_status_type index and scans 0 cross-tenant tasks", async () => {
+    const { ctx, queryAudits } = createIndexedTasksCtx(
+      seedMultiTenantData(),
+      "user_victim",
+    );
+
+    const claimed = (await handlerOf(claimTask)(ctx, {
+      agentId: "agent_victim_1",
+      type: "coding",
+    })) as IndexedDoc | null;
+
+    expect(claimed?._id).toBe("task_victim_1");
+    expect(claimed?.status).toBe("in_progress");
+    expect(queryAudits).toHaveLength(1);
+    expect(queryAudits[0]).toEqual({
+      table: "tasks",
+      usedIndex: "by_owner_status_type",
+      indexChecks: [
+        { field: "ownerUserId", value: "user_victim" },
+        { field: "status", value: "pending" },
+        { field: "type", value: "coding" },
+      ],
+      crossTenantDocsScanned: 0,
+    });
+  });
+});
+
+describe("Convex tasks string length validation", () => {
+  type Handler = (ctx: any, args: Record<string, any>) => Promise<any>;
+  const handlerOf = (fn: unknown) => (fn as { handler: Handler }).handler;
+
+  function createValidationCtx() {
+    const docs = new Map<string, Record<string, unknown>>([
+      ["proj_1", { _id: "proj_1", ownerUserId: "user_1", baseBranch: "main" }],
+      [
+        "task_1",
+        {
+          _id: "task_1",
+          projectId: "proj_1",
+          ownerUserId: "user_1",
+          type: "pomotask",
+          title: "Existing Task",
+          status: "pending",
+        },
+      ],
+    ]);
+    return {
+      auth: {
+        getUserIdentity: vi.fn(async () => ({ subject: "user_1|session-1" })),
+      },
+      db: {
+        get: vi.fn(async (id: string) => {
+          const doc = docs.get(id);
+          return doc ? { ...doc } : null;
+        }),
+        insert: vi.fn(async () => "tasks_inserted_len"),
+        patch: vi.fn(async () => undefined),
+        query: vi.fn(() => ({
+          withIndex: vi.fn(() => ({
+            first: vi.fn(async () => null),
+          })),
+        })),
+      },
+    };
+  }
+
+  it("enforces max length for title and description in createTask", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(createTask)(ctx, {
+        projectId: "proj_1",
+        title: "t".repeat(MAX_TASK_TITLE_LENGTH + 1),
+        type: "coding",
+      }),
+    ).rejects.toThrow(/Task title must be/);
+
+    await expect(
+      handlerOf(createTask)(ctx, {
+        projectId: "proj_1",
+        title: "Valid title",
+        description: "d".repeat(MAX_TASK_DESCRIPTION_LENGTH + 1),
+        type: "coding",
+      }),
+    ).rejects.toThrow(/Task description must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const id = await handlerOf(createTask)(ctx, {
+      projectId: "proj_1",
+      title: "t".repeat(MAX_TASK_TITLE_LENGTH),
+      description: "d".repeat(MAX_TASK_DESCRIPTION_LENGTH),
+      type: "coding",
+    });
+    expect(id).toBe("tasks_inserted_len");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for title in createPomotaskTask", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(createPomotaskTask)(ctx, {
+        projectId: "proj_1",
+        title: "t".repeat(MAX_TASK_TITLE_LENGTH + 1),
+        estimatedPomodoros: 2,
+      }),
+    ).rejects.toThrow(/Task title must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const id = await handlerOf(createPomotaskTask)(ctx, {
+      projectId: "proj_1",
+      title: "t".repeat(MAX_TASK_TITLE_LENGTH),
+      estimatedPomodoros: 2,
+    });
+    expect(id).toBe("tasks_inserted_len");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for title in updatePomotaskTask", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "task_1",
+        title: "t".repeat(MAX_TASK_TITLE_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Task title must be/);
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+
+    await handlerOf(updatePomotaskTask)(ctx, {
+      taskId: "task_1",
+      title: "t".repeat(MAX_TASK_TITLE_LENGTH),
+    });
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for title in migrateUserTask", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(migrateUserTask)(ctx, {
+        projectId: "proj_1",
+        ownerUserId: "user_1",
+        title: "t".repeat(MAX_TASK_TITLE_LENGTH + 1),
+        estimatedPomodoros: 1,
+        realPomodoros: 0,
+        status: "pending",
+        createdAt: 1000,
+        externalId: "ext-long",
+      }),
+    ).rejects.toThrow(/Task title must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    const id = await handlerOf(migrateUserTask)(ctx, {
+      projectId: "proj_1",
+      ownerUserId: "user_1",
+      title: "t".repeat(MAX_TASK_TITLE_LENGTH),
+      estimatedPomodoros: 1,
+      realPomodoros: 0,
+      status: "pending",
+      createdAt: 1000,
+      externalId: "ext-ok",
+    });
+    expect(id).toBe("tasks_inserted_len");
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
   });
 });
 
