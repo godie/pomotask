@@ -22,3 +22,12 @@ export function isOwnedBy(
 ): boolean {
   return Boolean(ownerUserId) && String(ownerUserId) === String(userId);
 }
+
+export function requireOwnedRecord<
+  T extends { ownerUserId?: Id<"users"> | string },
+>(record: T | null | undefined, userId: Id<"users"> | string): T {
+  if (!record || !isOwnedBy(record.ownerUserId, userId)) {
+    throw new Error("Not authorized");
+  }
+  return record;
+}
