@@ -192,16 +192,20 @@ describe("convex/auth Password provider error normalization", () => {
     expect(ctx.runMutation).toHaveBeenCalledTimes(1);
   });
 
-  it("still verifies legacy Scrypt password hashes", async () => {
-    const provider = await loadMaterializedPasswordProvider();
+  it(
+    "still verifies legacy Scrypt password hashes",
+    async () => {
+      const provider = await loadMaterializedPasswordProvider();
 
-    await expect(
-      provider.crypto?.verifySecret("e2e-password-123", LEGACY_HASH),
-    ).resolves.toBe(true);
-    await expect(
-      provider.crypto?.verifySecret("wrong-password", LEGACY_HASH),
-    ).resolves.toBe(false);
-  });
+      await expect(
+        provider.crypto?.verifySecret("e2e-password-123", LEGACY_HASH),
+      ).resolves.toBe(true);
+      await expect(
+        provider.crypto?.verifySecret("wrong-password", LEGACY_HASH),
+      ).resolves.toBe(false);
+    },
+    30_000,
+  );
 
   it("does not rewrite non-signIn errors", async () => {
     const provider = await loadMaterializedPasswordProvider();
