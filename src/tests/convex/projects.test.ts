@@ -337,7 +337,7 @@ describe("Convex projects.updateProject authorization", () => {
     expect(store.get(emptyOwner._id)).toEqual(emptyOwner);
   });
 
-  it("throws Project not found when an authenticated user targets a nonexistent project", async () => {
+  it("throws Not authorized when an authenticated user targets a nonexistent project", async () => {
     const { ctx } = createProjectCtx([victimProject], "users_owner");
 
     await expect(
@@ -345,7 +345,7 @@ describe("Convex projects.updateProject authorization", () => {
         projectId: "projects_nonexistent",
         name: "Updated",
       }),
-    ).rejects.toThrow("Project not found");
+    ).rejects.toThrow("Not authorized");
 
     expect(ctx.db.patch).not.toHaveBeenCalled();
   });
@@ -686,7 +686,7 @@ describe("Convex projects.deleteProject authorization and cascade ownership", ()
     expect(tasks.has(ownerTask._id)).toBe(true);
   });
 
-  it("throws Project not found for nonexistent projects", async () => {
+  it("throws Not authorized for nonexistent projects without querying or deleting tasks", async () => {
     const { ctx, projects, tasks } = createDeleteProjectCtx(
       [ownerProject],
       [ownerTask],
@@ -695,8 +695,9 @@ describe("Convex projects.deleteProject authorization and cascade ownership", ()
 
     await expect(
       handlerOf(deleteProject)(ctx, { projectId: "projects_missing" }),
-    ).rejects.toThrow("Project not found");
+    ).rejects.toThrow("Not authorized");
 
+    expect(ctx.db.query).not.toHaveBeenCalled();
     expect(ctx.db.delete).not.toHaveBeenCalled();
     expect(projects.has(ownerProject._id)).toBe(true);
     expect(tasks.has(ownerTask._id)).toBe(true);

@@ -6,6 +6,7 @@ import {
   getOptionalAuthUserId,
   isOwnedBy,
   requireAuthUserId,
+  requireOwnedRecord,
 } from "./lib/auth";
 import { MUTATION_BATCH_SIZE } from "./lib/batch";
 
@@ -306,10 +307,7 @@ export const createPomotaskTask = mutation({
   },
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
-    const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
-    if (!isOwnedBy(project.ownerUserId, userId))
-      throw new Error("Not authorized");
+    requireOwnedRecord(await ctx.db.get(args.projectId), userId);
 
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
@@ -498,9 +496,9 @@ export const completePomotaskPomodoro = mutation({
     const now = Date.now();
     if (args.taskId !== undefined) {
       const task = await ctx.db.get(args.taskId);
-      if (!task) throw new Error("Task not found");
-      if (!canAccessPomotaskTask(task, userId))
+      if (!task || !canAccessPomotaskTask(task, userId)) {
         throw new Error("Not authorized");
+      }
       await ctx.db.patch(args.taskId, {
         realPomodoros: (task.realPomodoros ?? 0) + 1,
         updatedAt: now,
@@ -635,10 +633,7 @@ export const migrateUserTask = mutation({
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
     if (userId !== args.ownerUserId) throw new Error("Not authenticated");
-    const project = await ctx.db.get(args.projectId);
-    if (!project) throw new Error("Project not found");
-    if (!isOwnedBy(project.ownerUserId, userId))
-      throw new Error("Not authorized");
+    requireOwnedRecord(await ctx.db.get(args.projectId), userId);
 
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
 
