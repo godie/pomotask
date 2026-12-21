@@ -73,12 +73,16 @@ export async function hashPasswordSecret(password: string): Promise<string> {
   return `${HASH_PREFIX}$${String(HASH_ITERATIONS)}$${toHex(salt)}$${toHex(key)}`;
 }
 
+export function isPasswordHashCurrent(storedHash: string): boolean {
+  return storedHash.startsWith(`${HASH_PREFIX}$`);
+}
+
 export async function verifyPasswordSecret(
   password: string,
   storedHash: string,
   legacyVerify: LegacyVerifySecret,
 ): Promise<boolean> {
-  if (!storedHash.startsWith(`${HASH_PREFIX}$`)) {
+  if (!isPasswordHashCurrent(storedHash)) {
     return await legacyVerify(password, storedHash);
   }
   const parts = storedHash.split("$");
