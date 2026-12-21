@@ -73,8 +73,14 @@ export async function hashPasswordSecret(password: string): Promise<string> {
   return `${HASH_PREFIX}$${String(HASH_ITERATIONS)}$${toHex(salt)}$${toHex(key)}`;
 }
 
-export function isPasswordHashCurrent(storedHash: string): boolean {
+function isPbkdf2Hash(storedHash: string): boolean {
   return storedHash.startsWith(`${HASH_PREFIX}$`);
+}
+
+export function isPasswordHashCurrent(storedHash: string): boolean {
+  return storedHash.startsWith(
+    `${HASH_PREFIX}$${String(HASH_ITERATIONS)}$`,
+  );
 }
 
 export async function verifyPasswordSecret(
@@ -82,7 +88,7 @@ export async function verifyPasswordSecret(
   storedHash: string,
   legacyVerify: LegacyVerifySecret,
 ): Promise<boolean> {
-  if (!isPasswordHashCurrent(storedHash)) {
+  if (!isPbkdf2Hash(storedHash)) {
     return await legacyVerify(password, storedHash);
   }
   const parts = storedHash.split("$");

@@ -2,6 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   hashPasswordSecret,
+  isPasswordHashCurrent,
   verifyPasswordSecret,
 } from "../../../convex/lib/passwordCrypto";
 
@@ -54,5 +55,24 @@ describe("passwordCrypto", () => {
       verifyPasswordSecret("pw", "salt:hash", legacy),
     ).resolves.toBe(true);
     expect(legacy).toHaveBeenCalledWith("pw", "salt:hash");
+  });
+
+  it("only treats the current iteration count as current", () => {
+    expect(isPasswordHashCurrent("pbkdf2-sha256$600000$abcd$ef01")).toBe(
+      true,
+    );
+    expect(isPasswordHashCurrent("pbkdf2-sha256$10000$abcd$ef01")).toBe(
+      false,
+    );
+    expect(isPasswordHashCurrent("salt:hash")).toBe(false);
+  });
+
+  it("verifies older PBKDF2 hashes with PBKDF2, not the legacy verifier", async () => {
+    const legacy = vi.fn(() => Promise.resolve(true));
+
+    await expect(
+      verifyPasswordSecret("pw", "pbkdf2-sha256$10000$abcd$ef01", legacy),
+    ).resolves.toBe(false);
+    expect(legacy).not.toHaveBeenCalled();
   });
 });

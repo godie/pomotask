@@ -59,7 +59,7 @@ function createPasswordProvider(): ConvexCredentialsConfig {
     params,
     ctx,
   ) => {
-    let result;
+    let result: Awaited<ReturnType<ConvexCredentialsConfig["authorize"]>>;
     try {
       result = await originalAuthorize(params, ctx);
     } catch (err: unknown) {
