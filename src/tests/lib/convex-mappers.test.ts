@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { mapConvexProjectToPomotask } from "@/lib/convex-mappers";
+import {
+  mapConvexProjectToPomotask,
+  mapConvexTaskToPomotask,
+} from "@/lib/convex-mappers";
 import type { Doc } from "../../../convex/_generated/dataModel";
 
 const CSS_INJECTION_MARKER =
@@ -19,6 +22,32 @@ function makeConvexProject(
     ...overrides,
   };
 }
+
+function makeConvexTask(
+  overrides: Partial<Doc<"tasks">> = {},
+): Doc<"tasks"> {
+  return {
+    _id: "task_1" as Doc<"tasks">["_id"],
+    _creationTime: 1000,
+    ownerUserId: "user_1" as Doc<"tasks">["ownerUserId"],
+    title: "Standalone task",
+    type: "pomotask",
+    status: "pending",
+    waitingForClarification: false,
+    retryCount: 0,
+    maxRetries: 3,
+    createdAt: 1000,
+    ...overrides,
+  };
+}
+
+describe("mapConvexTaskToPomotask", () => {
+  it("maps a standalone task without projectId to projectId null", () => {
+    const mapped = mapConvexTaskToPomotask(makeConvexTask());
+    expect(mapped.projectId).toBeNull();
+    expect(mapped.name).toBe("Standalone task");
+  });
+});
 
 describe("mapConvexProjectToPomotask", () => {
   it("preserves valid 6-digit hex colors", () => {

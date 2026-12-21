@@ -116,14 +116,24 @@ export function useCreateTask() {
   const convexMutate = useConvexMutation(api.tasks.createPomotaskTask);
 
   return useMutation({
-    mutationFn: async (data: Omit<Task, "id" | "createdAt" | "updatedAt">) => {
+    mutationFn: async (
+      data: Omit<Task, "id" | "createdAt" | "updatedAt">,
+    ): Promise<Task> => {
       if (getSource() === "convex") {
-        await convexMutate({
-          projectId: (data.projectId ?? "skip") as Id<"projects">,
+        const id = await convexMutate({
           title: data.name,
           estimatedPomodoros: data.estimatedPomodoros,
+          ...(data.projectId !== null
+            ? { projectId: data.projectId as Id<"projects"> }
+            : {}),
         });
-        return undefined;
+        const now = Date.now();
+        return {
+          ...data,
+          id: String(id),
+          createdAt: now,
+          updatedAt: now,
+        };
       }
       return createTask(data);
     },
@@ -141,13 +151,21 @@ export function useUpdateTask() {
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Task> }) => {
       if (getSource() === "convex") {
+        // Convex ignores undefined args, so reopening a completed task must
+        // send null to clear completedAt.
+        const completedAt =
+          data.completedAt !== undefined
+            ? data.completedAt
+            : data.status !== undefined && data.status !== "completed"
+              ? null
+              : undefined;
         await convexMutate({
           taskId: id as Id<"tasks">,
           title: data.name,
           estimatedPomodoros: data.estimatedPomodoros,
           realPomodoros: data.realPomodoros,
           status: data.status,
-          completedAt: data.completedAt,
+          completedAt,
         });
         // Return the projectId so onSuccess can invalidate by-project queries
         return data.projectId;

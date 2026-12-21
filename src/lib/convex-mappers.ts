@@ -10,7 +10,7 @@ import { sanitizeHexColor } from "@/lib/color";
 export function mapConvexTaskToPomotask(doc: Doc<"tasks">): Task {
   return {
     id: doc._id,
-    projectId: doc.projectId as string,
+    projectId: doc.projectId ?? null,
     name: doc.title,
     estimatedPomodoros: doc.estimatedPomodoros ?? 1,
     realPomodoros: doc.realPomodoros ?? 0,

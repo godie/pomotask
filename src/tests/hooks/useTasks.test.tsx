@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { useConvexAuth, useQuery as useConvexQuery } from "convex/react";
+import {
+  useConvexAuth,
+  useMutation as useConvexMutation,
+  useQuery as useConvexQuery,
+} from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import {
   useAllTasks,
   useTasksByProject,
   useCreateTask,
+  useUpdateTask,
   useTask,
 } from "@/hooks/useTasks";
 import * as dbTasks from "@/db/tasks";
@@ -213,6 +218,86 @@ describe("useTasks Convex skip and active query gating", () => {
     expect(result.current.isLoading).toBe(false);
     expect(result.current.isSuccess).toBe(true);
     expect(result.current.data).toEqual([]);
+  });
+
+  it("creates a standalone task without projectId and returns the created task", async () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    const convexMutate = vi.fn().mockResolvedValue("task-new");
+    vi.mocked(useConvexMutation).mockReturnValue(convexMutate as any);
+    const { result } = renderHook(() => useCreateTask(), { wrapper });
+    let created: any;
+    await act(async () => {
+      created = await result.current.mutateAsync({
+        name: "Standalone",
+        projectId: null,
+        estimatedPomodoros: 8,
+        realPomodoros: 0,
+        status: "pending",
+      });
+    });
+    expect(convexMutate).toHaveBeenCalledWith({
+      title: "Standalone",
+      estimatedPomodoros: 8,
+    });
+    expect(created).toEqual(
+      expect.objectContaining({
+        id: "task-new",
+        name: "Standalone",
+        projectId: null,
+        estimatedPomodoros: 8,
+        status: "pending",
+      }),
+    );
+  });
+
+  it("sends projectId when the task belongs to a project", async () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    const convexMutate = vi.fn().mockResolvedValue("task-project");
+    vi.mocked(useConvexMutation).mockReturnValue(convexMutate as any);
+    const { result } = renderHook(() => useCreateTask(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({
+        name: "With project",
+        projectId: "proj-1",
+        estimatedPomodoros: 2,
+        realPomodoros: 0,
+        status: "pending",
+      });
+    });
+    expect(convexMutate).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      title: "With project",
+      estimatedPomodoros: 2,
+    });
+  });
+
+  it("clears completedAt with null when reopening a completed task", async () => {
+    vi.mocked(useConvexAuth).mockReturnValue({
+      isLoading: false,
+      isAuthenticated: true,
+    });
+    const convexMutate = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useConvexMutation).mockReturnValue(convexMutate as any);
+    const { result } = renderHook(() => useUpdateTask(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({
+        id: "task-1",
+        data: { status: "pending", completedAt: undefined },
+      });
+    });
+    expect(convexMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: "task-1",
+        status: "pending",
+        completedAt: null,
+      }),
+    );
   });
 
   it("passes { taskId } for useTask in Convex mode", () => {

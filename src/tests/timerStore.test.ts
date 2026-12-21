@@ -21,7 +21,7 @@ vi.mock("@/lib/pomodoroRecorder", () => ({
 }));
 
 // Reset Zustand store between tests
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
   act(() => {
     useTimerStore.getState().reset();
@@ -39,7 +39,10 @@ beforeEach(() => {
     pomodorosCompleted: 0,
     activeTaskId: null,
     lastTickAt: null,
+    pendingRecords: [],
+    pendingMarks: [],
   });
+  await useTimerStore.getState().flushPending();
   vi.clearAllMocks();
   vi.useFakeTimers();
 });
@@ -319,6 +322,73 @@ describe("timerStore — side effects", () => {
       expect.objectContaining({ durationSeconds: FOCUS_DURATION }),
     );
     expect(result.current.pendingRecords).toHaveLength(0);
+  });
+
+  it("persists pending records and marks so a refresh does not drop them", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    vi.mocked(markTaskInProgress).mockResolvedValueOnce("failed");
+    await act(async () => {
+      useTimerStore.setState({ activeTaskId: "task-1", status: "idle" });
+      result.current.start();
+    });
+    expect(result.current.pendingMarks).toEqual(["task-1"]);
+
+    vi.mocked(recordCompletedPomodoro).mockResolvedValueOnce("failed");
+    await act(async () => {
+      useTimerStore.setState({
+        mode: "focus",
+        activeTaskId: "task-1",
+        secondsLeft: 0,
+        status: "running",
+      });
+      await result.current.skip(true);
+    });
+    expect(result.current.pendingRecords).toHaveLength(1);
+
+    const stored = JSON.parse(
+      localStorage.getItem("pomotask-timer") ?? "{}",
+    ) as { state?: Record<string, unknown> };
+    expect(stored.state?.pendingMarks).toEqual(["task-1"]);
+    expect(stored.state?.pendingRecords).toHaveLength(1);
+  });
+
+  it("retries failed session writes after a delay", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    vi.mocked(recordCompletedPomodoro).mockResolvedValueOnce("failed");
+    await act(async () => {
+      useTimerStore.setState({
+        mode: "focus",
+        activeTaskId: "task-1",
+        secondsLeft: 0,
+        status: "running",
+      });
+      await result.current.skip(true);
+    });
+    expect(result.current.pendingRecords).toHaveLength(1);
+
+    vi.mocked(recordCompletedPomodoro).mockResolvedValue("recorded");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(recordCompletedPomodoro).toHaveBeenCalledTimes(2);
+    expect(result.current.pendingRecords).toHaveLength(0);
+  });
+
+  it("retries failed task mark writes after a delay", async () => {
+    const { result } = renderHook(() => useTimerStore());
+    vi.mocked(markTaskInProgress).mockResolvedValueOnce("failed");
+    await act(async () => {
+      useTimerStore.setState({ activeTaskId: "task-1", status: "idle" });
+      result.current.start();
+    });
+    expect(result.current.pendingMarks).toEqual(["task-1"]);
+
+    vi.mocked(markTaskInProgress).mockResolvedValue("recorded");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(markTaskInProgress).toHaveBeenCalledTimes(2);
+    expect(result.current.pendingMarks).toEqual([]);
   });
 
   it("records the block's duration when focusSeconds changes mid-run", async () => {
