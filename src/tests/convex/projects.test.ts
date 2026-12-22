@@ -28,6 +28,7 @@ import {
 } from "../../../convex/projects";
 import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
 import {
+  MAX_EXTERNAL_ID_LENGTH,
   MAX_PROJECT_DESCRIPTION_LENGTH,
   MAX_PROJECT_NAME_LENGTH,
 } from "../../../convex/lib/validation";
@@ -1290,7 +1291,7 @@ describe("Convex projects string length validation", () => {
     expect(ctx.db.patch).toHaveBeenCalledTimes(1);
   });
 
-  it("enforces max length for name and description in migrateUserProject", async () => {
+  it("enforces max length for name, description, and externalId in migrateUserProject", async () => {
     const { ctx } = createValidationCtx();
 
     await expect(
@@ -1314,11 +1315,22 @@ describe("Convex projects string length validation", () => {
       }),
     ).rejects.toThrow(/Project description must be/);
 
+    await expect(
+      handlerOf(migrateUserProject)(ctx, {
+        ownerUserId: "users_owner",
+        externalId: "e".repeat(MAX_EXTERNAL_ID_LENGTH + 1),
+        name: "Valid",
+        createdAt: 1000,
+        updatedAt: 1000,
+      }),
+    ).rejects.toThrow(/External ID must be/);
+
+    expect(ctx.db.query).not.toHaveBeenCalled();
     expect(ctx.db.insert).not.toHaveBeenCalled();
 
     const id = await handlerOf(migrateUserProject)(ctx, {
       ownerUserId: "users_owner",
-      externalId: "ext-ok",
+      externalId: "e".repeat(MAX_EXTERNAL_ID_LENGTH),
       name: "a".repeat(MAX_PROJECT_NAME_LENGTH),
       description: "d".repeat(MAX_PROJECT_DESCRIPTION_LENGTH),
       createdAt: 1000,
