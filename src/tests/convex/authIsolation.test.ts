@@ -36,6 +36,7 @@ import {
   registerAgent,
   heartbeatAgent,
   getAgentStatus,
+  MAX_AGENT_STATUS_TASKS,
 } from "../../../convex/agents";
 import { addComment, listComments } from "../../../convex/comments";
 
@@ -797,5 +798,242 @@ describe("Uniform Not authorized errors across missing and cross-tenant IDs (CWE
 
     const owned = { _id: "proj_1", ownerUserId: "user-1", name: "Mine" };
     expect(requireOwnedRecord(owned, "user-1")).toBe(owned);
+  });
+});
+
+describe("Bounded indexed reads in getAgentStatus (CWE-770)", () => {
+  it("uses by_owner_claimedBy index with a single bounded .take() and zero .collect() calls", async () => {
+    const db = createMemoryDb();
+    const userCtx = makeCtx(db, "user-scale");
+
+    const agent = await handlerOf(registerAgent)(userCtx, {
+      name: "scale-agent",
+      type: "coding",
+      capabilities: ["typescript"],
+    });
+    const otherAgent = await handlerOf(registerAgent)(userCtx, {
+      name: "other-agent",
+      type: "coding",
+      capabilities: ["typescript"],
+    });
+
+    const SEED_TASKS = 1500;
+    const CLAIMED_BY_AGENT = 1200;
+    const COMPLETED_BY_AGENT = 600;
+
+    for (let i = 0; i < SEED_TASKS; i++) {
+      const isTargetAgent = i < CLAIMED_BY_AGENT;
+      const isCompleted = i < COMPLETED_BY_AGENT;
+      await db.insert("tasks", {
+        ownerUserId: "user-scale",
+        title: `Task ${String(i)}`,
+        type: "coding",
+        status: isCompleted ? "completed" : "in_progress",
+        claimedBy: isTargetAgent
+          ? agent._id
+          : i % 2 === 0
+            ? otherAgent._id
+            : undefined,
+        waitingForClarification: false,
+        retryCount: 0,
+        maxRetries: 3,
+        createdAt: 1000 + i,
+      });
+    }
+
+    const metrics = {
+      collectCalls: 0,
+      takeCalls: 0,
+      takeLimits: [] as number[],
+      indexNames: [] as string[],
+      totalDocsScanned: 0,
+    };
+
+    const originalQuery = db.query;
+    const instrumentedDb = {
+      ...db,
+      query: (tableName: string) => {
+        if (tableName !== "tasks") {
+          return originalQuery(tableName);
+        }
+
+        const baseBuilder = originalQuery(tableName);
+        const indexPredicates: Array<(doc: Doc) => boolean> = [];
+        const filterPredicates: Array<(doc: Doc) => boolean> = [];
+
+        const evalExpr = (doc: Doc, expr: any): any => {
+          if (expr && typeof expr === "object" && "__op" in expr) {
+            if (expr.__op === "field") return doc[expr.name];
+            if (expr.__op === "eq") {
+              return evalExpr(doc, expr.a) === evalExpr(doc, expr.b);
+            }
+            if (expr.__op === "and") {
+              return expr.args.every((sub: any) => Boolean(evalExpr(doc, sub)));
+            }
+          }
+          return expr;
+        };
+
+        const qExpr = {
+          field: (name: string) => ({ __op: "field", name }),
+          eq: (a: any, b: any) => ({ __op: "eq", a, b }),
+          and: (...args: any[]) => ({ __op: "and", args }),
+        };
+
+        const allTasksPromise = originalQuery("tasks").collect();
+
+        const wrappedBuilder: any = {
+          withIndex: (name: string, fn: (q: any) => any) => {
+            metrics.indexNames.push(name);
+            const checks: Array<{ field: string; value: any }> = [];
+            const indexQ: any = {
+              eq: (field: string, value: any) => {
+                checks.push({ field, value });
+                return indexQ;
+              },
+            };
+            fn(indexQ);
+            indexPredicates.push((doc) =>
+              checks.every(({ field, value }) => doc[field] === value),
+            );
+            baseBuilder.withIndex(name, fn);
+            return wrappedBuilder;
+          },
+          filter: (fn: (q: any) => any) => {
+            const expr = fn(qExpr);
+            filterPredicates.push((doc) => Boolean(evalExpr(doc, expr)));
+            baseBuilder.filter(fn);
+            return wrappedBuilder;
+          },
+          order: (dir: "asc" | "desc") => {
+            baseBuilder.order(dir);
+            return wrappedBuilder;
+          },
+          take: async (n: number) => {
+            metrics.takeCalls += 1;
+            metrics.takeLimits.push(n);
+            const allDocs: Doc[] = await allTasksPromise;
+            let matched = 0;
+            for (const doc of allDocs) {
+              if (!indexPredicates.every((p) => p(doc))) continue;
+              metrics.totalDocsScanned += 1;
+              if (filterPredicates.every((p) => p(doc))) {
+                matched += 1;
+                if (matched >= n) break;
+              }
+            }
+            return await baseBuilder.take(n);
+          },
+          collect: async () => {
+            metrics.collectCalls += 1;
+            const allDocs: Doc[] = await allTasksPromise;
+            for (const doc of allDocs) {
+              if (indexPredicates.every((p) => p(doc))) {
+                metrics.totalDocsScanned += 1;
+              }
+            }
+            return await baseBuilder.collect();
+          },
+          first: async () => await baseBuilder.first(),
+        };
+
+        return wrappedBuilder;
+      },
+    };
+
+    const status = await handlerOf(getAgentStatus)(
+      { ...userCtx, db: instrumentedDb },
+      { agentId: agent._id },
+    );
+
+    expect(metrics.collectCalls).toBe(0);
+    expect(metrics.takeCalls).toBe(1);
+    expect(metrics.takeLimits).toEqual([MAX_AGENT_STATUS_TASKS]);
+    expect(metrics.indexNames).toEqual(["by_owner_claimedBy"]);
+    expect(metrics.totalDocsScanned).toBeLessThanOrEqual(
+      MAX_AGENT_STATUS_TASKS,
+    );
+    expect(status.tasksClaimed).toBe(MAX_AGENT_STATUS_TASKS);
+    expect(status.tasksCompleted).toBe(MAX_AGENT_STATUS_TASKS);
+  });
+
+  it("counts only tasks claimed by the requested agent when below the cap", async () => {
+    const db = createMemoryDb();
+    const userCtx = makeCtx(db, "user-counts");
+
+    const agent1 = await handlerOf(registerAgent)(userCtx, {
+      name: "agent-1",
+      type: "coding",
+      capabilities: ["ts"],
+    });
+    const agent2 = await handlerOf(registerAgent)(userCtx, {
+      name: "agent-2",
+      type: "coding",
+      capabilities: ["ts"],
+    });
+
+    // 2 completed + 1 in_progress for agent1
+    await db.insert("tasks", {
+      ownerUserId: "user-counts",
+      title: "A1 completed 1",
+      type: "coding",
+      status: "completed",
+      claimedBy: agent1._id,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1001,
+    });
+    await db.insert("tasks", {
+      ownerUserId: "user-counts",
+      title: "A1 completed 2",
+      type: "coding",
+      status: "completed",
+      claimedBy: agent1._id,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1002,
+    });
+    await db.insert("tasks", {
+      ownerUserId: "user-counts",
+      title: "A1 active",
+      type: "coding",
+      status: "in_progress",
+      claimedBy: agent1._id,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1003,
+    });
+
+    // Noise: completed task for agent2 and unclaimed completed task
+    await db.insert("tasks", {
+      ownerUserId: "user-counts",
+      title: "A2 completed",
+      type: "coding",
+      status: "completed",
+      claimedBy: agent2._id,
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1004,
+    });
+    await db.insert("tasks", {
+      ownerUserId: "user-counts",
+      title: "Unclaimed completed",
+      type: "coding",
+      status: "completed",
+      waitingForClarification: false,
+      retryCount: 0,
+      maxRetries: 3,
+      createdAt: 1005,
+    });
+
+    const status = await handlerOf(getAgentStatus)(userCtx, {
+      agentId: agent1._id,
+    });
+    expect(status.tasksClaimed).toBe(3);
+    expect(status.tasksCompleted).toBe(2);
   });
 });

@@ -44,6 +44,14 @@ export const heartbeatAgent = mutation({
   },
 });
 
+export const MAX_AGENT_STATUS_TASKS = 500;
+
+/**
+ * Returns status metadata and bounded task counts for an owned agent.
+ *
+ * `tasksClaimed` and `tasksCompleted` are computed from a single indexed query
+ * capped at `MAX_AGENT_STATUS_TASKS` documents to keep per-call reads bounded.
+ */
 export const getAgentStatus = query({
   args: {
     agentId: v.id("agents"),
@@ -55,25 +63,16 @@ export const getAgentStatus = query({
       throw new Error("Not authorized");
     }
 
-    const tasksClaimed = (
-      await ctx.db
-        .query("tasks")
-        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
-        .filter((q) => q.eq(q.field("claimedBy"), args.agentId))
-        .collect()
-    ).length;
+    const claimedTasks = await ctx.db
+      .query("tasks")
+      .withIndex("by_owner_claimedBy", (q) =>
+        q.eq("ownerUserId", userId).eq("claimedBy", args.agentId),
+      )
+      .take(MAX_AGENT_STATUS_TASKS);
 
-    const tasksCompleted = (
-      await ctx.db
-        .query("tasks")
-        .withIndex("by_owner", (q) => q.eq("ownerUserId", userId))
-        .filter((q) =>
-          q.and(
-            q.eq(q.field("claimedBy"), args.agentId),
-            q.eq(q.field("status"), "completed"),
-          ),
-        )
-        .collect()
+    const tasksClaimed = claimedTasks.length;
+    const tasksCompleted = claimedTasks.filter(
+      (task) => task.status === "completed",
     ).length;
 
     return {
