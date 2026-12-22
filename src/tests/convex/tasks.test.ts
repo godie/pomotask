@@ -211,6 +211,8 @@ import {
   deletePomotaskTask,
   splitPomotaskTask,
   completePomotaskPomodoro,
+  completeTask,
+  failTask,
   reportProgress,
   listByProject,
   migrateUserTask,
@@ -221,8 +223,17 @@ import {
 } from "../../../convex/tasks";
 import { MUTATION_BATCH_SIZE } from "../../../convex/lib/batch";
 import {
+  MAX_EXTERNAL_ID_LENGTH,
+  MAX_TASK_COMMIT_SHA_LENGTH,
   MAX_TASK_DESCRIPTION_LENGTH,
+  MAX_TASK_FAIL_REASON_LENGTH,
+  MAX_TASK_LOG_MESSAGE_LENGTH,
+  MAX_TASK_PR_URL_LENGTH,
+  MAX_TASK_RESULT_PAYLOAD_LENGTH,
+  MAX_TASK_RESULT_TYPE_LENGTH,
   MAX_TASK_TITLE_LENGTH,
+  MAX_TASK_TYPE_LENGTH,
+  POMOTASK_STATUSES,
 } from "../../../convex/lib/validation";
 import { migrateUserProject } from "../../../convex/projects";
 import { resetStuckTasks } from "../../../convex/watchdog";
@@ -2181,6 +2192,7 @@ describe("Convex tasks string length validation", () => {
   function createValidationCtx() {
     const docs = new Map<string, Record<string, unknown>>([
       ["proj_1", { _id: "proj_1", ownerUserId: "user_1", baseBranch: "main" }],
+      ["agent_1", { _id: "agent_1", ownerUserId: "user_1", name: "Agent 1" }],
       [
         "task_1",
         {
@@ -2190,6 +2202,20 @@ describe("Convex tasks string length validation", () => {
           type: "pomotask",
           title: "Existing Task",
           status: "pending",
+        },
+      ],
+      [
+        "agent_task_1",
+        {
+          _id: "agent_task_1",
+          projectId: "proj_1",
+          ownerUserId: "user_1",
+          type: "coding",
+          title: "Agent Task",
+          status: "in_progress",
+          claimedBy: "agent_1",
+          retryCount: 0,
+          maxRetries: 3,
         },
       ],
     ]);
@@ -2213,7 +2239,7 @@ describe("Convex tasks string length validation", () => {
     };
   }
 
-  it("enforces max length for title and description in createTask", async () => {
+  it("enforces max length for title, description, and type in createTask", async () => {
     const ctx = createValidationCtx();
 
     await expect(
@@ -2233,16 +2259,122 @@ describe("Convex tasks string length validation", () => {
       }),
     ).rejects.toThrow(/Task description must be/);
 
+    await expect(
+      handlerOf(createTask)(ctx, {
+        projectId: "proj_1",
+        title: "Valid title",
+        type: "y".repeat(MAX_TASK_TYPE_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Task type must be/);
+
     expect(ctx.db.insert).not.toHaveBeenCalled();
 
     const id = await handlerOf(createTask)(ctx, {
       projectId: "proj_1",
       title: "t".repeat(MAX_TASK_TITLE_LENGTH),
       description: "d".repeat(MAX_TASK_DESCRIPTION_LENGTH),
-      type: "coding",
+      type: "y".repeat(MAX_TASK_TYPE_LENGTH),
     });
     expect(id).toBe("tasks_inserted_len");
     expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for message in reportProgress", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(reportProgress)(ctx, {
+        taskId: "agent_task_1",
+        agentId: "agent_1",
+        message: "m".repeat(MAX_TASK_LOG_MESSAGE_LENGTH + 1),
+        level: "info",
+      }),
+    ).rejects.toThrow(/Progress message must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+
+    await handlerOf(reportProgress)(ctx, {
+      taskId: "agent_task_1",
+      agentId: "agent_1",
+      message: "m".repeat(MAX_TASK_LOG_MESSAGE_LENGTH),
+      level: "info",
+    });
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for prUrl, commitSha, resultType, and resultPayload in completeTask", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(completeTask)(ctx, {
+        taskId: "agent_task_1",
+        agentId: "agent_1",
+        prUrl: "u".repeat(MAX_TASK_PR_URL_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/PR URL must be/);
+
+    await expect(
+      handlerOf(completeTask)(ctx, {
+        taskId: "agent_task_1",
+        agentId: "agent_1",
+        commitSha: "s".repeat(MAX_TASK_COMMIT_SHA_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Commit SHA must be/);
+
+    await expect(
+      handlerOf(completeTask)(ctx, {
+        taskId: "agent_task_1",
+        agentId: "agent_1",
+        resultType: "r".repeat(MAX_TASK_RESULT_TYPE_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Result type must be/);
+
+    await expect(
+      handlerOf(completeTask)(ctx, {
+        taskId: "agent_task_1",
+        agentId: "agent_1",
+        resultPayload: "p".repeat(MAX_TASK_RESULT_PAYLOAD_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Result payload must be/);
+
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+
+    await handlerOf(completeTask)(ctx, {
+      taskId: "agent_task_1",
+      agentId: "agent_1",
+      prUrl: "u".repeat(MAX_TASK_PR_URL_LENGTH),
+      commitSha: "s".repeat(MAX_TASK_COMMIT_SHA_LENGTH),
+      resultType: "r".repeat(MAX_TASK_RESULT_TYPE_LENGTH),
+      resultPayload: "p".repeat(MAX_TASK_RESULT_PAYLOAD_LENGTH),
+    });
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces max length for reason in failTask", async () => {
+    const ctx = createValidationCtx();
+
+    await expect(
+      handlerOf(failTask)(ctx, {
+        taskId: "agent_task_1",
+        agentId: "agent_1",
+        reason: "r".repeat(MAX_TASK_FAIL_REASON_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/Failure reason must be/);
+
+    expect(ctx.db.insert).not.toHaveBeenCalled();
+    expect(ctx.db.patch).not.toHaveBeenCalled();
+
+    await handlerOf(failTask)(ctx, {
+      taskId: "agent_task_1",
+      agentId: "agent_1",
+      reason: "r".repeat(MAX_TASK_FAIL_REASON_LENGTH),
+    });
+    expect(ctx.db.insert).toHaveBeenCalledTimes(1);
+    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
   });
 
   it("enforces max length for title in createPomotaskTask", async () => {
@@ -2267,7 +2399,7 @@ describe("Convex tasks string length validation", () => {
     expect(ctx.db.insert).toHaveBeenCalledTimes(1);
   });
 
-  it("enforces max length for title in updatePomotaskTask", async () => {
+  it("enforces max length for title and valid status allowlist in updatePomotaskTask", async () => {
     const ctx = createValidationCtx();
 
     await expect(
@@ -2277,16 +2409,26 @@ describe("Convex tasks string length validation", () => {
       }),
     ).rejects.toThrow(/Task title must be/);
 
+    await expect(
+      handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "task_1",
+        status: "invalid_status",
+      }),
+    ).rejects.toThrow(/Task status must be one of:/);
+
     expect(ctx.db.patch).not.toHaveBeenCalled();
 
-    await handlerOf(updatePomotaskTask)(ctx, {
-      taskId: "task_1",
-      title: "t".repeat(MAX_TASK_TITLE_LENGTH),
-    });
-    expect(ctx.db.patch).toHaveBeenCalledTimes(1);
+    for (const status of POMOTASK_STATUSES) {
+      await handlerOf(updatePomotaskTask)(ctx, {
+        taskId: "task_1",
+        title: "t".repeat(MAX_TASK_TITLE_LENGTH),
+        status,
+      });
+    }
+    expect(ctx.db.patch).toHaveBeenCalledTimes(POMOTASK_STATUSES.length);
   });
 
-  it("enforces max length for title in migrateUserTask", async () => {
+  it("enforces max length for title and externalId and valid status in migrateUserTask", async () => {
     const ctx = createValidationCtx();
 
     await expect(
@@ -2302,6 +2444,33 @@ describe("Convex tasks string length validation", () => {
       }),
     ).rejects.toThrow(/Task title must be/);
 
+    await expect(
+      handlerOf(migrateUserTask)(ctx, {
+        projectId: "proj_1",
+        ownerUserId: "user_1",
+        title: "Valid title",
+        estimatedPomodoros: 1,
+        realPomodoros: 0,
+        status: "unknown_status",
+        createdAt: 1000,
+        externalId: "ext-bad-status",
+      }),
+    ).rejects.toThrow(/Task status must be one of:/);
+
+    await expect(
+      handlerOf(migrateUserTask)(ctx, {
+        projectId: "proj_1",
+        ownerUserId: "user_1",
+        title: "Valid title",
+        estimatedPomodoros: 1,
+        realPomodoros: 0,
+        status: "pending",
+        createdAt: 1000,
+        externalId: "e".repeat(MAX_EXTERNAL_ID_LENGTH + 1),
+      }),
+    ).rejects.toThrow(/External ID must be/);
+
+    expect(ctx.db.query).not.toHaveBeenCalled();
     expect(ctx.db.insert).not.toHaveBeenCalled();
 
     const id = await handlerOf(migrateUserTask)(ctx, {
@@ -2310,9 +2479,9 @@ describe("Convex tasks string length validation", () => {
       title: "t".repeat(MAX_TASK_TITLE_LENGTH),
       estimatedPomodoros: 1,
       realPomodoros: 0,
-      status: "pending",
+      status: "divided",
       createdAt: 1000,
-      externalId: "ext-ok",
+      externalId: "e".repeat(MAX_EXTERNAL_ID_LENGTH),
     });
     expect(id).toBe("tasks_inserted_len");
     expect(ctx.db.insert).toHaveBeenCalledTimes(1);

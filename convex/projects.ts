@@ -10,6 +10,7 @@ import {
 import { MUTATION_BATCH_SIZE } from "./lib/batch";
 import {
   assertMaxLength,
+  MAX_EXTERNAL_ID_LENGTH,
   MAX_PROJECT_DESCRIPTION_LENGTH,
   MAX_PROJECT_NAME_LENGTH,
 } from "./lib/validation";
@@ -222,6 +223,7 @@ export const migrateUserProject = mutation({
       MAX_PROJECT_DESCRIPTION_LENGTH,
       "Project description",
     );
+    assertMaxLength(args.externalId, MAX_EXTERNAL_ID_LENGTH, "External ID");
     const color = validateProjectColor(args.color);
     if (args.externalId !== undefined) {
       const existing = await ctx.db

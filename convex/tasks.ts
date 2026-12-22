@@ -11,9 +11,25 @@ import {
 import { MUTATION_BATCH_SIZE } from "./lib/batch";
 import {
   assertMaxLength,
+  assertValidPomotaskStatus,
+  MAX_EXTERNAL_ID_LENGTH,
+  MAX_TASK_COMMIT_SHA_LENGTH,
   MAX_TASK_DESCRIPTION_LENGTH,
+  MAX_TASK_FAIL_REASON_LENGTH,
+  MAX_TASK_LOG_MESSAGE_LENGTH,
+  MAX_TASK_PR_URL_LENGTH,
+  MAX_TASK_RESULT_PAYLOAD_LENGTH,
+  MAX_TASK_RESULT_TYPE_LENGTH,
   MAX_TASK_TITLE_LENGTH,
+  MAX_TASK_TYPE_LENGTH,
 } from "./lib/validation";
+
+const pomotaskStatusValidator = v.union(
+  v.literal("pending"),
+  v.literal("in_progress"),
+  v.literal("completed"),
+  v.literal("divided"),
+);
 
 // ─── Agent-oriented mutations & queries (existing) ───
 
@@ -38,6 +54,7 @@ export const createTask = mutation({
       MAX_TASK_DESCRIPTION_LENGTH,
       "Task description",
     );
+    assertMaxLength(args.type, MAX_TASK_TYPE_LENGTH, "Task type");
 
     const taskId = await ctx.db.insert("tasks", {
       projectId: args.projectId,
@@ -129,6 +146,12 @@ export const reportProgress = mutation({
       throw new Error("Not authorized");
     }
 
+    assertMaxLength(
+      args.message,
+      MAX_TASK_LOG_MESSAGE_LENGTH,
+      "Progress message",
+    );
+
     const now = Date.now();
     await ctx.db.insert("taskLogs", {
       taskId: args.taskId,
@@ -167,6 +190,19 @@ export const completeTask = mutation({
     ) {
       throw new Error("Not authorized");
     }
+
+    assertMaxLength(args.prUrl, MAX_TASK_PR_URL_LENGTH, "PR URL");
+    assertMaxLength(args.commitSha, MAX_TASK_COMMIT_SHA_LENGTH, "Commit SHA");
+    assertMaxLength(
+      args.resultType,
+      MAX_TASK_RESULT_TYPE_LENGTH,
+      "Result type",
+    );
+    assertMaxLength(
+      args.resultPayload,
+      MAX_TASK_RESULT_PAYLOAD_LENGTH,
+      "Result payload",
+    );
 
     await ctx.db.patch(args.taskId, {
       status: "completed",
@@ -208,6 +244,12 @@ export const failTask = mutation({
     ) {
       throw new Error("Not authorized");
     }
+
+    assertMaxLength(
+      args.reason,
+      MAX_TASK_FAIL_REASON_LENGTH,
+      "Failure reason",
+    );
 
     await ctx.db.insert("taskLogs", {
       taskId: args.taskId,
@@ -349,7 +391,7 @@ export const updatePomotaskTask = mutation({
     title: v.optional(v.string()),
     estimatedPomodoros: v.optional(v.number()),
     realPomodoros: v.optional(v.number()),
-    status: v.optional(v.string()),
+    status: v.optional(pomotaskStatusValidator),
     // null clears the field (reopening a completed task); omitted leaves it unchanged.
     completedAt: v.optional(v.union(v.number(), v.null())),
   },
@@ -370,7 +412,10 @@ export const updatePomotaskTask = mutation({
       patch.estimatedPomodoros = args.estimatedPomodoros;
     }
     if (args.realPomodoros !== undefined) patch.realPomodoros = args.realPomodoros;
-    if (args.status !== undefined) patch.status = args.status;
+    if (args.status !== undefined) {
+      assertValidPomotaskStatus(args.status, "Task status");
+      patch.status = args.status;
+    }
     if (args.completedAt !== undefined)
       patch.completedAt = args.completedAt ?? undefined;
 
@@ -656,7 +701,7 @@ export const migrateUserTask = mutation({
     title: v.string(),
     estimatedPomodoros: v.number(),
     realPomodoros: v.number(),
-    status: v.string(),
+    status: pomotaskStatusValidator,
     createdAt: v.number(),
     updatedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
@@ -673,6 +718,8 @@ export const migrateUserTask = mutation({
 
     assertMaxLength(args.title, MAX_TASK_TITLE_LENGTH, "Task title");
     assertValidEstimatedPomodoros(args.estimatedPomodoros);
+    assertValidPomotaskStatus(args.status, "Task status");
+    assertMaxLength(args.externalId, MAX_EXTERNAL_ID_LENGTH, "External ID");
 
     if (args.externalId !== undefined) {
       const existing = await ctx.db

@@ -1,6 +1,14 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { isOwnedBy, requireAuthUserId } from "./lib/auth";
+import {
+  assertMaxArrayLength,
+  assertMaxLength,
+  MAX_AGENT_CAPABILITIES_COUNT,
+  MAX_AGENT_CAPABILITY_LENGTH,
+  MAX_AGENT_NAME_LENGTH,
+  MAX_AGENT_TYPE_LENGTH,
+} from "./lib/validation";
 
 export const registerAgent = mutation({
   args: {
@@ -10,6 +18,14 @@ export const registerAgent = mutation({
   },
   handler: async (ctx, args) => {
     const userId = await requireAuthUserId(ctx);
+    assertMaxLength(args.name, MAX_AGENT_NAME_LENGTH, "Agent name");
+    assertMaxLength(args.type, MAX_AGENT_TYPE_LENGTH, "Agent type");
+    assertMaxArrayLength(
+      args.capabilities,
+      MAX_AGENT_CAPABILITIES_COUNT,
+      MAX_AGENT_CAPABILITY_LENGTH,
+      "Agent capabilities",
+    );
     const agentId = await ctx.db.insert("agents", {
       ownerUserId: userId,
       name: args.name,

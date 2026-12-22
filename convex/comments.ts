@@ -2,6 +2,11 @@ import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { isOwnedBy, requireAuthUserId } from "./lib/auth";
+import {
+  assertMaxLength,
+  MAX_COMMENT_MESSAGE_LENGTH,
+  MAX_COMMENT_TYPE_LENGTH,
+} from "./lib/validation";
 
 export const addComment = mutation({
   args: {
@@ -48,6 +53,9 @@ export const addComment = mutation({
     } else {
       throw new Error("Not authorized");
     }
+
+    assertMaxLength(args.type, MAX_COMMENT_TYPE_LENGTH, "Comment type");
+    assertMaxLength(args.message, MAX_COMMENT_MESSAGE_LENGTH, "Comment message");
 
     const commentId = await ctx.db.insert("taskComments", {
       taskId: args.taskId,
