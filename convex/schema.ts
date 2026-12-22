@@ -66,7 +66,8 @@ export default defineSchema({
     .index("by_owner", ["ownerUserId"])
     .index("by_owner_project", ["ownerUserId", "projectId"])
     .index("by_owner_externalId", ["ownerUserId", "externalId"])
-    .index("by_owner_status_type", ["ownerUserId", "status", "type"]),
+    .index("by_owner_status_type", ["ownerUserId", "status", "type"])
+    .index("by_owner_claimedBy", ["ownerUserId", "claimedBy"]),
 
   sessions: defineTable({
     taskId: v.optional(v.id("tasks")), // optional: free focus sessions have no task
